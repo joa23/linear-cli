@@ -229,7 +229,14 @@ type AttachmentConnection struct {
 
 // CommentConnection represents a paginated collection of comments
 type CommentConnection struct {
-	Nodes []Comment `json:"nodes,omitempty"`
+	Nodes    []Comment `json:"nodes,omitempty"`
+	PageInfo *PageInfo `json:"pageInfo,omitempty"`
+}
+
+// PageInfo describes whether a GraphQL connection has more pages
+type PageInfo struct {
+	HasNextPage bool   `json:"hasNextPage"`
+	EndCursor   string `json:"endCursor"`
 }
 
 // IssueMinimal represents a minimal issue with only essential fields (~50 tokens)

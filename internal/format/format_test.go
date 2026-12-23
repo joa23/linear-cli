@@ -1,6 +1,7 @@
 package format
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -778,15 +779,23 @@ func TestFormatter_Issue_Detailed_CommentsHint(t *testing.T) {
 		}
 	})
 
-	t.Run("JSON detailed truncates comment body", func(t *testing.T) {
-		result := f.RenderIssue(issue, VerbosityDetailed, OutputJSON)
-		if strings.Contains(result, "The fix should be straightforward") {
-			t.Error("JSON detailed should truncate comment bodies")
-		}
-		if !strings.Contains(result, "...") {
-			t.Error("JSON detailed truncated comment should end with ellipsis")
-		}
-	})
+	// JSON is read by scripts and agents, so it never shortens or cleans values.
+	for name, verbosity := range map[string]Verbosity{"detailed": VerbosityDetailed, "full": VerbosityFull} {
+		t.Run("JSON "+name+" returns the raw comment body", func(t *testing.T) {
+			var got struct {
+				Comments []struct {
+					Body string `json:"body"`
+				} `json:"comments"`
+			}
+			result := f.RenderIssue(issue, verbosity, OutputJSON)
+			if err := json.Unmarshal([]byte(result), &got); err != nil {
+				t.Fatalf("invalid JSON: %v", err)
+			}
+			if len(got.Comments) != 1 || got.Comments[0].Body != longBody {
+				t.Errorf("comment body changed\ngot:  %#v\nwant: %q", got.Comments, longBody)
+			}
+		})
+	}
 
 	t.Run("JSON full does NOT truncate comment body", func(t *testing.T) {
 		result := f.RenderIssue(issue, VerbosityFull, OutputJSON)
