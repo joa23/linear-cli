@@ -54,10 +54,10 @@ func (s *IssueExportService) Export(identifier, folder string) (*IssueExportResu
 		return nil, fmt.Errorf("failed to get issue %s: %w", identifier, err)
 	}
 
-	comments, err := s.client.Comments.GetIssueComments(issue.ID)
-	if err != nil {
+	if err := s.client.Comments.LoadAllComments(issue); err != nil {
 		return nil, fmt.Errorf("failed to get comments for %s: %w", issue.Identifier, err)
 	}
+	comments := issue.Comments.Nodes
 
 	attachments, err := s.client.Attachments.ListAttachments(issue.ID)
 	if err != nil {

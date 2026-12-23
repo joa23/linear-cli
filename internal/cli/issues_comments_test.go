@@ -19,8 +19,10 @@ func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { retu
 func runIssuesComments(t *testing.T, nodes string, args ...string) string {
 	t.Helper()
 
+	requests := 0
 	client := linear.NewClient("test-token")
 	client.GetBase().SetHTTPClient(&http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		requests++
 		body := `{"data":{"issue":{"id":"issue-uuid","identifier":"CEN-123","comments":{"nodes":` + nodes +
 			`,"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}`
 		return &http.Response{
@@ -36,6 +38,9 @@ func runIssuesComments(t *testing.T, nodes string, args ...string) string {
 	cmd.SetArgs(append([]string{"CEN-123"}, args...))
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("unexpected error: %v", err)
+	}
+	if requests != 1 {
+		t.Errorf("made %d requests, want 1: the comments already come with the issue", requests)
 	}
 	return out.String()
 }

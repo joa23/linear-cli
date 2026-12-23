@@ -106,3 +106,49 @@ func TestGetIssueComments_FailsInsteadOfLoopingOrTruncating(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadAllComments(t *testing.T) {
+	const lastPage = `{"nodes":[{"id":"c2"}],"pageInfo":{"hasNextPage":false,"endCursor":"end"}}`
+	firstPage := func(info *core.PageInfo) *core.CommentConnection {
+		return &core.CommentConnection{Nodes: []core.Comment{{ID: "c1"}}, PageInfo: info}
+	}
+
+	tests := []struct {
+		name         string
+		comments     *core.CommentConnection
+		pages        map[string]string
+		wantIDs      string
+		wantRequests int
+		wantErr      bool
+	}{
+		{"complete first page needs no request", firstPage(&core.PageInfo{EndCursor: "end"}), nil, "c1", 0, false},
+		{"continues after the first page", firstPage(&core.PageInfo{HasNextPage: true, EndCursor: "p2"}), map[string]string{"p2": lastPage}, "c1,c2", 1, false},
+		{"loads comments that were not requested", nil, map[string]string{"": lastPage}, "c2", 1, false},
+		{"missing cursor is an error", firstPage(&core.PageInfo{HasNextPage: true}), nil, "", 0, true},
+		{"failed page is an error", firstPage(&core.PageInfo{HasNextPage: true, EndCursor: "p2"}), map[string]string{"p2": `"broken"`}, "", 1, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client, requests := newTestClient(t, tt.pages)
+			issue := &core.Issue{ID: "issue-uuid", Comments: tt.comments}
+
+			err := client.LoadAllComments(issue)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("error = %v, want error: %v", err, tt.wantErr)
+			}
+			if len(*requests) != tt.wantRequests {
+				t.Errorf("made %d requests, want %d", len(*requests), tt.wantRequests)
+			}
+			if tt.wantErr {
+				return
+			}
+			ids := []string{}
+			for _, c := range issue.Comments.Nodes {
+				ids = append(ids, c.ID)
+			}
+			if got := strings.Join(ids, ","); got != tt.wantIDs {
+				t.Errorf("comments = %s, want %s", got, tt.wantIDs)
+			}
+		})
+	}
+}

@@ -51,6 +51,10 @@ func (s *IssueService) Get(identifier string, outputFormat format.Format) (strin
 		return "", fmt.Errorf("failed to get issue %s: %w", identifier, err)
 	}
 
+	if err := s.loadCommentsFor(issue, format.FormatToVerbosity(outputFormat)); err != nil {
+		return "", err
+	}
+
 	return s.formatter.Issue(issue, outputFormat), nil
 }
 
@@ -61,7 +65,22 @@ func (s *IssueService) GetWithOutput(identifier string, verbosity format.Verbosi
 		return "", fmt.Errorf("failed to get issue %s: %w", identifier, err)
 	}
 
+	if err := s.loadCommentsFor(issue, verbosity); err != nil {
+		return "", err
+	}
+
 	return s.formatter.RenderIssue(issue, verbosity, outputType), nil
+}
+
+// loadCommentsFor loads all comments of an issue if the verbosity shows them
+func (s *IssueService) loadCommentsFor(issue *core.Issue, verbosity format.Verbosity) error {
+	if verbosity != format.VerbosityDetailed && verbosity != format.VerbosityFull {
+		return nil
+	}
+	if err := s.client.CommentClient().LoadAllComments(issue); err != nil {
+		return fmt.Errorf("failed to get comments for %s: %w", issue.Identifier, err)
+	}
+	return nil
 }
 
 // Search searches for issues with the given filters
@@ -800,6 +819,10 @@ func (s *IssueService) GetComments(identifier string) (string, error) {
 	issue, err := s.client.GetIssue(identifier)
 	if err != nil {
 		return "", fmt.Errorf("failed to get issue %s: %w", identifier, err)
+	}
+
+	if err := s.client.CommentClient().LoadAllComments(issue); err != nil {
+		return "", fmt.Errorf("failed to get comments for %s: %w", identifier, err)
 	}
 
 	if issue.Comments == nil || len(issue.Comments.Nodes) == 0 {

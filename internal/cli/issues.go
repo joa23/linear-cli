@@ -772,16 +772,15 @@ comment a reply belongs to, and is null for top-level comments.`,
 				return fmt.Errorf("invalid output type: %w", err)
 			}
 
-			// Resolve issue identifier to get the UUID
 			issue, err := deps.Client.Issues.GetIssue(issueID)
 			if err != nil {
 				return fmt.Errorf("failed to get issue: %w", err)
 			}
 
-			comments, err := deps.Client.Comments.GetIssueComments(issue.ID)
-			if err != nil {
+			if err := deps.Client.Comments.LoadAllComments(issue); err != nil {
 				return fmt.Errorf("failed to get comments: %w", err)
 			}
+			comments := issue.Comments.Nodes
 
 			out := cmd.OutOrStdout()
 			if output == format.OutputJSON {

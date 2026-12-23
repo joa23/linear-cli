@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/joa23/linear-cli/pkg/linear/comments"
 	"github.com/joa23/linear-cli/pkg/linear/core"
 	"github.com/joa23/linear-cli/pkg/linear/guidance"
 	"github.com/joa23/linear-cli/pkg/linear/metadata"
@@ -306,10 +305,6 @@ func (ic *Client) GetIssue(issueID string) (*core.Issue, error) {
 		}
 	}
 
-	if err := ic.loadRemainingComments(&response.Issue); err != nil {
-		return nil, err
-	}
-
 	// Extract metadata from description
 	if response.Issue.Description != "" {
 		metadata, cleanDesc := metadata.ExtractMetadataFromDescription(response.Issue.Description)
@@ -324,30 +319,6 @@ func (ic *Client) GetIssue(issueID string) (*core.Issue, error) {
 	}
 
 	return &response.Issue, nil
-}
-
-// loadRemainingComments completes issue.Comments when the issue query returned
-// only the first page. Most issues fit into one page and need no extra request.
-func (ic *Client) loadRemainingComments(issue *core.Issue) error {
-	if issue.Comments == nil || issue.Comments.PageInfo == nil {
-		return nil
-	}
-
-	pageInfo := issue.Comments.PageInfo
-	issue.Comments.PageInfo = nil
-	if !pageInfo.HasNextPage {
-		return nil
-	}
-	if pageInfo.EndCursor == "" {
-		return fmt.Errorf("failed to get remaining comments: more comments exist, but Linear returned no cursor")
-	}
-
-	remaining, err := comments.NewClient(ic.base).GetIssueCommentsAfter(issue.ID, pageInfo.EndCursor)
-	if err != nil {
-		return fmt.Errorf("failed to get remaining comments: %w", err)
-	}
-	issue.Comments.Nodes = append(issue.Comments.Nodes, remaining...)
-	return nil
 }
 
 // GetIssueWithProjectContext retrieves an issue with additional project information
@@ -496,10 +467,6 @@ func (ic *Client) getIssueWithProjectContextInternal(issueID string) (*core.Issu
 	err := ic.base.ExecuteRequest(query, variables, &response)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get issue with project context: %w", err)
-	}
-
-	if err := ic.loadRemainingComments(&response.Issue); err != nil {
-		return nil, err
 	}
 
 	// Extract metadata from issue description
@@ -666,10 +633,6 @@ func (ic *Client) getIssueWithParentContextInternal(issueID string) (*core.Issue
 	err := ic.base.ExecuteRequest(query, variables, &response)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get issue with parent context: %w", err)
-	}
-
-	if err := ic.loadRemainingComments(&response.Issue); err != nil {
-		return nil, err
 	}
 
 	// Extract metadata from issue description

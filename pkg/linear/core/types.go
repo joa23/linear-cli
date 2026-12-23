@@ -227,7 +227,9 @@ type AttachmentConnection struct {
 	Nodes []Attachment `json:"nodes,omitempty"`
 }
 
-// CommentConnection represents a paginated collection of comments
+// CommentConnection represents a paginated collection of comments.
+// Issue queries return only the first page. PageInfo tells whether more exist;
+// comments.Client.LoadAllComments fetches them.
 type CommentConnection struct {
 	Nodes    []Comment `json:"nodes,omitempty"`
 	PageInfo *PageInfo `json:"pageInfo,omitempty"`

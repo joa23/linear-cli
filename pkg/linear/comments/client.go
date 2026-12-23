@@ -172,6 +172,39 @@ func (cc *Client) GetIssueCommentsAfter(issueID, cursor string) ([]core.Comment,
 	}
 }
 
+// LoadAllComments completes issue.Comments in place. It continues after the page
+// that came with the issue, so nothing is fetched twice, and makes no request
+// when that page already holds every comment.
+// Why: Most callers of GetIssue only need its ID or a few fields. Loading the
+// whole comment history is left to those that show comments.
+func (cc *Client) LoadAllComments(issue *core.Issue) error {
+	if issue.Comments == nil {
+		// The simplified fallback query does not request comments at all.
+		all, err := cc.GetIssueComments(issue.ID)
+		if err != nil {
+			return err
+		}
+		issue.Comments = &core.CommentConnection{Nodes: all}
+		return nil
+	}
+
+	pageInfo := issue.Comments.PageInfo
+	if pageInfo == nil || !pageInfo.HasNextPage {
+		return nil
+	}
+	if pageInfo.EndCursor == "" {
+		return fmt.Errorf("failed to get issue comments: more comments exist, but Linear returned no cursor")
+	}
+
+	remaining, err := cc.GetIssueCommentsAfter(issue.ID, pageInfo.EndCursor)
+	if err != nil {
+		return err
+	}
+	issue.Comments.Nodes = append(issue.Comments.Nodes, remaining...)
+	issue.Comments.PageInfo = nil
+	return nil
+}
+
 // CreateCommentReply creates a reply to an existing comment
 // Why: Threaded discussions allow for more organized conversations.
 // This method enables users to reply directly to specific comments.
