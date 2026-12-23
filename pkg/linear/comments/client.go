@@ -93,16 +93,28 @@ linear_create_comment(issue.id, "This is my comment")`)
 	return &response.CommentCreate.Comment, nil
 }
 
-// GetIssueComments retrieves all comments for an issue
+// commentPageSize is the number of comments requested per page.
+const commentPageSize = 100
+
+// GetIssueComments retrieves all comments for an issue, including replies
 func (cc *Client) GetIssueComments(issueID string) ([]core.Comment, error) {
+	return cc.GetIssueCommentsAfter(issueID, "")
+}
+
+// GetIssueCommentsAfter retrieves all comments that follow the given cursor.
+// An empty cursor starts at the first comment.
+// Why: Linear returns only 50 comments unless asked for more, and never says so
+// outside pageInfo. Following every page keeps older comments from going missing
+// silently.
+func (cc *Client) GetIssueCommentsAfter(issueID, cursor string) ([]core.Comment, error) {
 	if issueID == "" {
 		return nil, &core.ValidationError{Field: "issueID", Message: "issueID cannot be empty"}
 	}
 
 	const query = `
-		query GetIssueComments($issueId: String!) {
+		query GetIssueComments($issueId: String!, $first: Int!, $after: String) {
 			issue(id: $issueId) {
-				comments {
+				comments(first: $first, after: $after) {
 					nodes {
 						id
 						body
@@ -117,61 +129,80 @@ func (cc *Client) GetIssueComments(issueID string) ([]core.Comment, error) {
 							id
 						}
 					}
+					pageInfo {
+						hasNextPage
+						endCursor
+					}
 				}
 			}
 		}
 	`
 
-	variables := map[string]interface{}{
-		"issueId": issueID,
+	comments := []core.Comment{}
+	for {
+		variables := map[string]interface{}{
+			"issueId": issueID,
+			"first":   commentPageSize,
+		}
+		if cursor != "" {
+			variables["after"] = cursor
+		}
+
+		var response struct {
+			Issue struct {
+				Comments core.CommentConnection `json:"comments"`
+			} `json:"issue"`
+		}
+
+		if err := cc.base.ExecuteRequest(query, variables, &response); err != nil {
+			return nil, fmt.Errorf("failed to get issue comments: %w", err)
+		}
+
+		page := response.Issue.Comments
+		comments = append(comments, page.Nodes...)
+
+		if page.PageInfo == nil || !page.PageInfo.HasNextPage {
+			return comments, nil
+		}
+		// Without a new cursor the next request would return the same page forever.
+		if page.PageInfo.EndCursor == "" || page.PageInfo.EndCursor == cursor {
+			return nil, fmt.Errorf("failed to get issue comments: more comments exist, but Linear returned no new cursor")
+		}
+		cursor = page.PageInfo.EndCursor
+	}
+}
+
+// LoadAllComments completes issue.Comments in place. It continues after the page
+// that came with the issue, so nothing is fetched twice, and makes no request
+// when that page already holds every comment.
+// Why: Most callers of GetIssue only need its ID or a few fields. Loading the
+// whole comment history is left to those that show comments.
+func (cc *Client) LoadAllComments(issue *core.Issue) error {
+	if issue.Comments == nil {
+		// The simplified fallback query does not request comments at all.
+		all, err := cc.GetIssueComments(issue.ID)
+		if err != nil {
+			return err
+		}
+		issue.Comments = &core.CommentConnection{Nodes: all}
+		return nil
 	}
 
-	var response struct {
-		Issue struct {
-			Comments struct {
-				Nodes []struct {
-					ID        string `json:"id"`
-					Body      string `json:"body"`
-					CreatedAt string `json:"createdAt"`
-					UpdatedAt string `json:"updatedAt"`
-					User      struct {
-						ID    string `json:"id"`
-						Name  string `json:"name"`
-						Email string `json:"email"`
-					} `json:"user"`
-					Parent *struct {
-						ID string `json:"id"`
-					} `json:"parent"`
-				} `json:"nodes"`
-			} `json:"comments"`
-		} `json:"issue"`
+	pageInfo := issue.Comments.PageInfo
+	if pageInfo == nil || !pageInfo.HasNextPage {
+		return nil
+	}
+	if pageInfo.EndCursor == "" {
+		return fmt.Errorf("failed to get issue comments: more comments exist, but Linear returned no cursor")
 	}
 
-	err := cc.base.ExecuteRequest(query, variables, &response)
+	remaining, err := cc.GetIssueCommentsAfter(issue.ID, pageInfo.EndCursor)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get issue comments: %w", err)
+		return err
 	}
-
-	// Convert to Comment slice
-	comments := make([]core.Comment, len(response.Issue.Comments.Nodes))
-	for i, node := range response.Issue.Comments.Nodes {
-		comments[i] = core.Comment{
-			ID:        node.ID,
-			Body:      node.Body,
-			CreatedAt: node.CreatedAt,
-			UpdatedAt: node.UpdatedAt,
-			User: core.User{
-				ID:    node.User.ID,
-				Name:  node.User.Name,
-				Email: node.User.Email,
-			},
-		}
-		if node.Parent != nil {
-			comments[i].Parent = &core.CommentParent{ID: node.Parent.ID}
-		}
-	}
-
-	return comments, nil
+	issue.Comments.Nodes = append(issue.Comments.Nodes, remaining...)
+	issue.Comments.PageInfo = nil
+	return nil
 }
 
 // CreateCommentReply creates a reply to an existing comment

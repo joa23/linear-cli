@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/joa23/linear-cli/internal/format"
 	paginationutil "github.com/joa23/linear-cli/pkg/linear/pagination"
@@ -70,7 +71,11 @@ IMPORTANT BEHAVIORS:
 
 TIP: Use --format full for detailed output, --format minimal for concise output.
      Use --output json for machine-readable JSON output.
-     Use --project to scope results to a specific project (name or UUID).`,
+     Use --project to scope results to a specific project (name or UUID).
+
+NOTE: Comments are not included in list results, not even with --format full. The
+      JSON field "comments" is always empty here. Use 'linear issues get <id>' or
+      'linear issues comments <id>' to read them.`,
 		Example: `  # Minimal - list first 10 issues (requires 'linear init')
   linear issues list
 
@@ -739,11 +744,21 @@ func newIssuesCommentCmd() *cobra.Command {
 }
 
 func newIssuesCommentsCmd() *cobra.Command {
-	return &cobra.Command{
+	var outputType string
+
+	cmd := &cobra.Command{
 		Use:   "comments <issue-id>",
 		Short: "List comments on an issue",
-		Long:  "Display all comments on a specific issue.",
-		Args:  cobra.ExactArgs(1),
+		Long: `Display all comments on a specific issue with their full text.
+
+JSON output returns the raw comment bodies. The parent field holds the ID of the
+comment a reply belongs to, and is null for top-level comments.`,
+		Example: `  # Show all comments
+  linear issues comments CEN-123
+
+  # Get raw comment bodies and metadata as JSON
+  linear issues comments CEN-123 --output json`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			issueID := args[0]
 
@@ -752,40 +767,50 @@ func newIssuesCommentsCmd() *cobra.Command {
 				return err
 			}
 
-			// Resolve issue identifier to get the UUID
+			output, err := format.ParseOutputType(outputType)
+			if err != nil {
+				return fmt.Errorf("invalid output type: %w", err)
+			}
+
 			issue, err := deps.Client.Issues.GetIssue(issueID)
 			if err != nil {
 				return fmt.Errorf("failed to get issue: %w", err)
 			}
 
-			comments, err := deps.Client.Comments.GetIssueComments(issue.ID)
-			if err != nil {
+			if err := deps.Client.Comments.LoadAllComments(issue); err != nil {
 				return fmt.Errorf("failed to get comments: %w", err)
 			}
+			comments := issue.Comments.Nodes
 
-			if len(comments) == 0 {
-				fmt.Printf("No comments on %s\n", issue.Identifier)
+			out := cmd.OutOrStdout()
+			if output == format.OutputJSON {
+				fmt.Fprintln(out, format.New().RenderCommentList(comments, format.VerbosityFull, output))
 				return nil
 			}
 
-			fmt.Printf("COMMENTS ON %s (%d)\n", issue.Identifier, len(comments))
-			fmt.Println("────────────────────────────────────────")
+			if len(comments) == 0 {
+				fmt.Fprintf(out, "No comments on %s\n", issue.Identifier)
+				return nil
+			}
+
+			fmt.Fprintf(out, "COMMENTS ON %s (%d)\n", issue.Identifier, len(comments))
+			fmt.Fprintln(out, "────────────────────────────────────────")
 			for _, c := range comments {
-				prefix := ""
+				prefix, indent := "", "  "
 				if c.Parent != nil {
-					prefix = "  ↳ "
+					prefix, indent = "  ↳ ", "      "
 				}
-				fmt.Printf("%s%s (%s):\n", prefix, c.User.Name, c.CreatedAt[:10])
-				// Truncate long comments
-				body := c.Body
-				if len(body) > 200 {
-					body = body[:200] + "..."
-				}
-				fmt.Printf("%s  %s\n\n", prefix, body)
+				fmt.Fprintf(out, "%s%s (%s):\n", prefix, c.User.Name, c.CreatedAt[:10])
+				body := strings.ReplaceAll(c.Body, "\n", "\n"+indent)
+				fmt.Fprintf(out, "%s  %s\n\n", prefix, body)
 			}
 			return nil
 		},
 	}
+
+	cmd.Flags().StringVarP(&outputType, "output", "o", "text", "Output format: text|json")
+
+	return cmd
 }
 
 func newIssuesSlugCmd() *cobra.Command {

@@ -124,7 +124,10 @@ USE CASES:
 4. Prioritize foundation work: See what blocks the most issues
    → linear deps --team ENG  # then check what blocks most work
 
-TIP: Use --format full for detailed output with descriptions.`,
+TIP: Use --format full for detailed output with descriptions.
+
+NOTE: Comments are not included in search results, not even with --format full. Use
+      'linear issues get <id>' or 'linear issues comments <id>' to read them.`,
 		Example: `  # Search all issues
   linear search "authentication"
 

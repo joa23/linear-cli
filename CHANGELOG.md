@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `issues comments --output json` returns raw comment bodies with `id`, `user`, `createdAt`, `updatedAt`, and the `parent` ID of replies.
+- `issues get --output json` includes the `parent` ID of replies, so they can be told apart from top-level comments.
+
+### Fixed
+
+- `issues get --output json` no longer cuts comment bodies to 200 characters or strips their Markdown. Text output at `detailed` verbosity still shows short previews.
+- `issues comments` shows full comment bodies instead of the first 200 characters.
+- `issues get`, `issues comments`, and `issues export` load all comments instead of silently stopping at 50.
+- `issues get --format full --output json` fills in `updatedAt` for comments, which was always empty.
+- The help texts of `issues list` and `search` state that comments are not included.
+
 ## [1.11.0] - 2026-09-13
 
 ### Added

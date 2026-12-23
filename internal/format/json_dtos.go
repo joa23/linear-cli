@@ -56,18 +56,20 @@ type IssueFullDTO struct {
 	Comments []CommentDTO `json:"comments"`
 }
 
-// IssueDetailedDTO contains complete issue details with truncated comments (~500 tokens)
+// IssueDetailedDTO contains complete issue details with a reduced set of comment
+// fields. Comment bodies are complete: JSON never shortens field values.
 type IssueDetailedDTO struct {
 	issueBaseFields
 	Comments []CommentSummaryDTO `json:"comments"`
 }
 
-// CommentSummaryDTO is a comment with a truncated body for the detailed view
+// CommentSummaryDTO is a comment with its raw body for the detailed view
 type CommentSummaryDTO struct {
-	ID        string   `json:"id"`
-	Body      string   `json:"body"`
-	User      *UserDTO `json:"user"`
-	CreatedAt string   `json:"createdAt"`
+	ID        string         `json:"id"`
+	Body      string         `json:"body"`
+	User      *UserDTO       `json:"user"`
+	Parent    *CommentRefDTO `json:"parent"`
+	CreatedAt string         `json:"createdAt"`
 }
 
 // --- Cycle DTOs ---
@@ -413,7 +415,9 @@ func IssueToFullDTO(issue *core.Issue) IssueFullDTO {
 					ID:   comment.User.ID,
 					Name: comment.User.Name,
 				},
+				Parent:    commentParentToDTO(comment.Parent),
 				CreatedAt: comment.CreatedAt,
+				UpdatedAt: comment.UpdatedAt,
 			}
 		}
 	}
@@ -421,7 +425,7 @@ func IssueToFullDTO(issue *core.Issue) IssueFullDTO {
 	return dto
 }
 
-// IssueToDetailedDTO converts an issue to detailed DTO (truncated comments)
+// IssueToDetailedDTO converts an issue to detailed DTO
 func IssueToDetailedDTO(issue *core.Issue) IssueDetailedDTO {
 	dto := IssueDetailedDTO{issueBaseFields: populateIssueBase(issue)}
 
@@ -430,11 +434,12 @@ func IssueToDetailedDTO(issue *core.Issue) IssueDetailedDTO {
 		for i, comment := range issue.Comments.Nodes {
 			dto.Comments[i] = CommentSummaryDTO{
 				ID:        comment.ID,
-				Body:      truncate(cleanDescription(comment.Body), 200),
+				Body:      comment.Body,
 				User: &UserDTO{
 					ID:   comment.User.ID,
 					Name: comment.User.Name,
 				},
+				Parent:    commentParentToDTO(comment.Parent),
 				CreatedAt: comment.CreatedAt,
 			}
 		}
@@ -647,11 +652,16 @@ func CommentToDTO(comment *core.Comment) CommentDTO {
 		}
 	}
 
-	if comment.Parent != nil {
-		dto.Parent = &CommentRefDTO{
-			ID: comment.Parent.ID,
-		}
-	}
+	dto.Parent = commentParentToDTO(comment.Parent)
 
 	return dto
+}
+
+// commentParentToDTO converts a reply's parent reference, or returns nil for a
+// top-level comment
+func commentParentToDTO(parent *core.CommentParent) *CommentRefDTO {
+	if parent == nil {
+		return nil
+	}
+	return &CommentRefDTO{ID: parent.ID}
 }
