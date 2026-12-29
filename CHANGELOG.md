@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A create that Linear saved but was slow to confirm no longer files duplicates. The client resent every request up to 5 times after a timeout, dropped connection or 5xx, including `issueCreate`, so one `issues create` could leave up to 6 identical issues. Mutations are now sent once in those cases, and the error says the change may already be saved. Queries retry as before. So do mutations that Linear refused with a 429 or 401.
+
 ## [1.11.0] - 2026-09-13
 
 ### Added

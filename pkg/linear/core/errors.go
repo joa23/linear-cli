@@ -20,6 +20,21 @@ func (e *RateLimitError) Error() string {
 	return "rate limit exceeded"
 }
 
+// UnconfirmedWriteError means a mutation was sent but its outcome is unknown,
+// for example because the reply timed out. Linear may have applied it, so the
+// caller should look before sending it again.
+type UnconfirmedWriteError struct {
+	Err error // What went wrong while waiting for the reply
+}
+
+// Error implements the error interface for UnconfirmedWriteError
+func (e *UnconfirmedWriteError) Error() string {
+	return fmt.Sprintf("no confirmation from Linear, the change may already be saved - check before running this again: %v", e.Err)
+}
+
+// Unwrap returns the underlying error
+func (e *UnconfirmedWriteError) Unwrap() error { return e.Err }
+
 // AuthenticationError represents an authentication failure
 // It provides details about why authentication failed
 type AuthenticationError struct {

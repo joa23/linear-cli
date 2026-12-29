@@ -75,7 +75,13 @@ func (bc *BaseClient) GetToken() (string, error) {
 // Why this approach: Linear's API has strict rate limits and network issues are
 // common in distributed systems. This retry mechanism ensures resilience without
 // overwhelming the server or failing prematurely on temporary issues.
-func (bc *BaseClient) makeRequestWithRetry(req *http.Request) (*http.Response, error) {
+//
+// Writes are the exception. A timeout, dropped connection or 5xx does not say
+// whether Linear applied the mutation, and sending it again can create the same
+// issue twice. With isWrite set, those failures are returned instead of retried.
+// Failures that prove the write did not run (429, 401, a connection that never
+// opened) are handled as before.
+func (bc *BaseClient) makeRequestWithRetry(req *http.Request, isWrite bool) (*http.Response, error) {
 	const maxRetries = 5
 	const baseDelay = 100 * time.Millisecond
 	
@@ -132,6 +138,10 @@ func (bc *BaseClient) makeRequestWithRetry(req *http.Request) (*http.Response, e
 				strings.Contains(err.Error(), "connection reset") ||
 				strings.Contains(err.Error(), "broken pipe") {
 				shouldRetry = true
+			}
+
+			if isWrite && !isDialError(err) {
+				return nil, &UnconfirmedWriteError{Err: err}
 			}
 
 			if shouldRetry {
@@ -218,6 +228,9 @@ func (bc *BaseClient) makeRequestWithRetry(req *http.Request) (*http.Response, e
 			body, _ := io.ReadAll(resp.Body)
 			resp.Body.Close()
 			lastErr = fmt.Errorf("server error %d: %s", resp.StatusCode, string(body))
+			if isWrite {
+				return nil, &UnconfirmedWriteError{Err: lastErr}
+			}
 			
 			delay := time.Duration(math.Pow(2, float64(attempt))) * baseDelay
 			time.Sleep(delay)
@@ -235,6 +248,13 @@ func (bc *BaseClient) makeRequestWithRetry(req *http.Request) (*http.Response, e
 		return nil, fmt.Errorf("request failed after %d retries: %w", maxRetries, lastErr)
 	}
 	return nil, fmt.Errorf("request failed after %d retries", maxRetries)
+}
+
+// isDialError reports whether the connection was never opened, which means the
+// request cannot have reached Linear.
+func isDialError(err error) bool {
+	var opErr *net.OpError
+	return errors.As(err, &opErr) && opErr.Op == "dial"
 }
 
 // executeRequest is a helper method to execute GraphQL requests
@@ -268,7 +288,8 @@ func (bc *BaseClient) ExecuteRequest(query string, variables map[string]interfac
 	// Execute the request with retry logic
 	// Why: We delegate to our retry-aware method to handle transient
 	// failures gracefully without failing the entire operation.
-	resp, err := bc.makeRequestWithRetry(req)
+	isWrite := strings.HasPrefix(strings.TrimSpace(query), "mutation")
+	resp, err := bc.makeRequestWithRetry(req, isWrite)
 	if err != nil {
 		return fmt.Errorf("failed to execute request: %w", err)
 	}
