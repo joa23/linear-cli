@@ -60,7 +60,7 @@ linear auth status   # Shows: Mode: User or Mode: Agent
 # Setup
 linear init                              # Set default team (.linear.yaml)
 linear onboard                           # Show teams, states, quick reference
-linear auth login|logout|status          # OAuth authentication (sets user/agent mode)
+linear auth login                         # Log in (sets user/agent mode); also: logout, status
 linear auth login --agent <name>         # Store a login for an agent
 linear auth list                         # List stored agents
 
@@ -348,7 +348,7 @@ linear i update CEN-456 --cycle 66 --assignee alice@co.com
 linear search "authentication refactor" --team CEN
 
 # 2. Check what depends on foundation work
-linear search --depends-on CEN-100
+linear search --blocked-by CEN-100
 
 # 3. Link new issue to dependencies
 linear i create "Add JWT refresh" --depends-on CEN-100,CEN-101
@@ -363,7 +363,7 @@ linear deps --team CEN
 linear search --state Backlog --team CEN | grep -v "Blocked by"
 
 # 3. Work that unblocks the most
-linear search --blocking <critical-feature-id>
+linear search --blocks <critical-feature-id>
 ```
 
 ## Common Patterns
@@ -380,9 +380,6 @@ linear i list --labels bug --team CEN
 
 # Overdue issues
 linear i list --state "In Progress" --team CEN # Check due dates manually
-
-# Issues I created
-linear i list --creator me --team CEN
 ```
 
 ## Tips for LLMs
