@@ -63,8 +63,8 @@ type CapacityRecommendation struct {
 }
 
 // CalculateCycleMetrics calculates metrics for a single cycle
-// If userIssues is nil/empty, uses cycle history arrays (team-wide analysis)
-// If userIssues is provided, calculates from filtered issues (per-user analysis)
+// If userIssues is nil, uses cycle history arrays (team-wide analysis)
+// If userIssues is not nil, even if empty, calculates from filtered issues (per-user analysis)
 func CalculateCycleMetrics(cycle *core.Cycle, userIssues []core.Issue) *CycleMetrics {
 	metrics := &CycleMetrics{
 		CycleID:     cycle.ID,
@@ -75,7 +75,7 @@ func CalculateCycleMetrics(cycle *core.Cycle, userIssues []core.Issue) *CycleMet
 	}
 
 	// If userIssues provided, calculate from filtered issues (per-user)
-	if len(userIssues) > 0 {
+	if userIssues != nil {
 		return calculateUserMetrics(metrics, userIssues)
 	}
 

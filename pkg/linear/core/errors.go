@@ -144,26 +144,3 @@ func GetRetryAfter(err error) time.Duration {
 }
 
 // Helper functions for validation
-
-// validateNonEmptyString validates that a string is not empty
-func validateNonEmptyString(value, fieldName string) error {
-	if value == "" {
-		return &ValidationError{
-			Field:   fieldName,
-			Message: "cannot be empty",
-		}
-	}
-	return nil
-}
-
-// validatePositiveInt validates that an integer is positive
-func validatePositiveInt(value int, fieldName string) error {
-	if value <= 0 {
-		return &ValidationError{
-			Field:   fieldName,
-			Value:   value,
-			Message: "must be positive",
-		}
-	}
-	return nil
-}

@@ -1,0 +1,94 @@
+package service
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/joa23/linear-cli/internal/format"
+	"github.com/joa23/linear-cli/pkg/linear"
+	"github.com/joa23/linear-cli/pkg/linear/core"
+	"github.com/joa23/linear-cli/pkg/linear/cycles"
+)
+
+// analyzeClient knows two past cycles; "broken" cannot be loaded
+type analyzeClient struct {
+	CycleClientOperations
+	cycles []core.Cycle
+	client *cycles.Client
+	limit  int
+}
+
+func (c *analyzeClient) ResolveTeamIdentifier(string) (string, error) { return "team-id", nil }
+func (c *analyzeClient) ResolveUserIdentifier(name string) (*linear.ResolvedUser, error) {
+	return &linear.ResolvedUser{ID: name + "-id"}, nil
+}
+func (c *analyzeClient) ListCycles(filter *core.CycleFilter) (*core.CycleSearchResult, error) {
+	c.limit = filter.Limit
+	return &core.CycleSearchResult{Cycles: c.cycles}, nil
+}
+func (c *analyzeClient) CycleClient() *cycles.Client { return c.client }
+
+func newAnalyzeClient(t *testing.T, ids ...string) *analyzeClient {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Query     string                 `json:"query"`
+			Variables map[string]interface{} `json:"variables"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&request)
+		switch {
+		case strings.Contains(request.Query, "GetCycleIssues"):
+			_, _ = io.WriteString(w, `{"data":{"cycle":{"issues":{"nodes":[
+				{"id":"1","estimate":3,"state":{"id":"s","name":"Done"},"assignee":{"id":"anna-id","name":"Anna"}},
+				{"id":"2","estimate":5,"state":{"id":"s","name":"Done"},"assignee":{"id":"bob-id","name":"Bob"}}]}}}}`)
+		case request.Variables["id"] == "broken":
+			_, _ = io.WriteString(w, `{"data":{}}`)
+		default:
+			_, _ = io.WriteString(w, `{"data":{"cycle":{"id":"c1","number":1,"team":{"id":"team-id","name":"Core"},
+				"scopeHistory":[10,10],"completedScopeHistory":[0,8],"issueCountHistory":[4,4],"completedIssueCountHistory":[0,3]}}}`)
+		}
+	}))
+	t.Cleanup(server.Close)
+	client := &analyzeClient{client: cycles.NewClient(core.NewTestBaseClient("t", server.URL, server.Client()))}
+	for _, id := range ids {
+		client.cycles = append(client.cycles, core.Cycle{ID: id})
+	}
+	return client
+}
+
+func TestAnalyze(t *testing.T) {
+	tests := []struct {
+		name   string
+		cycles []string
+		input  AnalyzeInput
+		want   []string
+	}{
+		{"team", []string{"c1", "broken"}, AnalyzeInput{TeamID: "CEN"}, []string{"CYCLE ANALYSIS: Core (Team)", "Cycles Analyzed: 1", "Avg Velocity: 8.0"}},
+		{"one person", []string{"c1"}, AnalyzeInput{TeamID: "CEN", AssigneeID: "anna"}, []string{"CYCLE ANALYSIS: Anna (Core)", "Avg Velocity: 3.0"}},
+		{"person without tickets", []string{"c1"}, AnalyzeInput{TeamID: "CEN", AssigneeID: "carl"}, []string{"CYCLE ANALYSIS: carl (Core)", "Cycles Analyzed: 1", "Avg Velocity: 0.0"}},
+		{"recommendation", []string{"c1"}, AnalyzeInput{TeamID: "CEN", IncludeRecommendation: true}, []string{"RECOMMENDATION"}},
+		{"no cycles", nil, AnalyzeInput{TeamID: "CEN"}, []string{"No completed cycles found"}},
+		{"nothing could be loaded", []string{"broken"}, AnalyzeInput{TeamID: "CEN"}, []string{"No cycle data available"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := newAnalyzeClient(t, tt.cycles...)
+			got, err := NewCycleService(client, format.New()).AnalyzeWithOutput(&tt.input, format.VerbosityCompact, format.OutputText)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range tt.want {
+				if !strings.Contains(got, want) {
+					t.Errorf("output lacks %q:\n%s", want, got)
+				}
+			}
+			if client.limit != 10 {
+				t.Errorf("asked for %d cycles, want the default 10", client.limit)
+			}
+		})
+	}
+}

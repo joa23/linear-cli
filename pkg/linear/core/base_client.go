@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"net"
 	"net/http"
 	"strconv"
@@ -17,6 +16,14 @@ import (
 )
 
 const linearAPIURL = "https://api.linear.app/graphql"
+
+const (
+	maxRetries = 5
+	baseDelay  = 100 * time.Millisecond
+)
+
+// sleep waits between attempts; tests replace it
+var sleep = time.Sleep
 
 // BaseClient contains the shared HTTP client and common request functionality
 // that all sub-clients will use. This ensures we have a single HTTP client
@@ -62,179 +69,110 @@ func (bc *BaseClient) GetToken() (string, error) {
 	return bc.tokenProvider.GetToken()
 }
 
-// makeRequestWithRetry makes an HTTP request with exponential backoff for rate limiting and network errors.
-// This method implements a comprehensive retry strategy to handle:
-// - Rate limiting (429 responses) with respect for Retry-After headers
-// - Temporary network failures (connection resets, timeouts)
-// - Server errors (5xx responses) that might be transient
-//
-// The retry logic uses exponential backoff with a base delay of 100ms, doubling
-// on each retry up to a maximum of 5 retries. For rate limits, it respects the
-// server's Retry-After header if provided.
-//
-// Why this approach: Linear's API has strict rate limits and network issues are
-// common in distributed systems. This retry mechanism ensures resilience without
-// overwhelming the server or failing prematurely on temporary issues.
+// makeRequestWithRetry sends a request and tries again, with growing waits, on
+// dropped connections, rate limits and server errors. It replaces a refused
+// token once. The caller must handle any other status code.
 func (bc *BaseClient) makeRequestWithRetry(req *http.Request) (*http.Response, error) {
-	const maxRetries = 5
-	const baseDelay = 100 * time.Millisecond
-	
-	// Store the original body so we can recreate the request for retries
-	// Why: HTTP request bodies can only be read once. Since we might retry
-	// the request multiple times, we need to preserve the original body data
-	// and create a new reader for each attempt.
-	var bodyBytes []byte
+	// A request body can be read only once, so keep a copy for each attempt
+	var body []byte
 	if req.Body != nil {
 		var err error
-		bodyBytes, err = io.ReadAll(req.Body)
-		if err != nil {
+		if body, err = io.ReadAll(req.Body); err != nil {
 			return nil, fmt.Errorf("failed to read request body: %w", err)
 		}
-		req.Body.Close()
+		_ = req.Body.Close()
 	}
-	
-	// Set Content-Type header once
 	req.Header.Set("Content-Type", "application/json")
 
-	var lastErr error
-	var attemptedRefresh bool // Track if we've attempted token refresh
-
-	for attempt := 0; attempt <= maxRetries; attempt++ {
-		// Get valid token (may proactively refresh if expiring soon)
+	refreshed := false
+	for attempt := 0; ; attempt++ {
 		accessToken, err := bc.tokenProvider.GetToken()
 		if err != nil {
 			return nil, fmt.Errorf("failed to get valid token: %w", err)
 		}
-
-		// Set Authorization header with current token (sanitized with Bearer prefix)
-		authHeader := token.FormatAuthHeader(accessToken)
-		req.Header.Set("Authorization", authHeader)
-
-		// Reset body for each attempt if we have one
-		// Why: Each HTTP request attempt needs a fresh reader because
-		// the previous attempt consumed the body stream.
-		if bodyBytes != nil {
-			req.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+		req.Header.Set("Authorization", token.FormatAuthHeader(accessToken))
+		if body != nil {
+			req.Body = io.NopCloser(bytes.NewReader(body))
 		}
 
 		resp, err := bc.HTTPClient.Do(req)
-		
-		// Handle network errors with retry logic
-		// Why: Network errors are often transient (e.g., connection reset,
-		// DNS failures, timeouts). Retrying with backoff gives the network
-		// time to recover without immediately failing the operation.
 		if err != nil {
-			// Check if it's a retryable error (network errors, EOF, connection reset, etc.)
-			shouldRetry := false
-			if netErr, ok := err.(net.Error); ok && netErr.Temporary() {
-				shouldRetry = true
-			} else if err == io.EOF || strings.Contains(err.Error(), "EOF") ||
-				strings.Contains(err.Error(), "connection reset") ||
-				strings.Contains(err.Error(), "broken pipe") {
-				shouldRetry = true
-			}
-
-			if shouldRetry {
-				lastErr = err
-				if attempt < maxRetries {
-					delay := time.Duration(math.Pow(2, float64(attempt))) * baseDelay
-					time.Sleep(delay)
-					continue
-				}
+			if attempt < maxRetries && isTemporary(err) {
+				sleep(backoff(attempt))
+				continue
 			}
 			return nil, fmt.Errorf("network error: %w", err)
 		}
-		
-		// Success - return the response
-		// Why: 2xx status codes indicate successful API calls that don't
-		// need retry logic. We return immediately to avoid unnecessary delays.
-		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+
+		if resp.StatusCode == http.StatusUnauthorized && !refreshed {
+			_ = resp.Body.Close()
+			if err := bc.replaceToken(accessToken); err != nil {
+				return nil, err
+			}
+			refreshed = true
+			continue
+		}
+
+		wait, retry := retryWait(resp, attempt)
+		if !retry || attempt >= maxRetries {
 			return resp, nil
 		}
-
-		// Handle 401 Unauthorized - attempt token refresh (max 1 attempt)
-		// Why: Tokens expire after 24 hours for new OAuth apps. When we get 401,
-		// we attempt to refresh the token using the refresh token if available.
-		// Double-checked locking in the provider prevents multiple refresh attempts.
-		if resp.StatusCode == http.StatusUnauthorized && !attemptedRefresh {
-			resp.Body.Close()
-			attemptedRefresh = true
-
-			// Attempt to refresh the token
-			newToken, refreshErr := bc.tokenProvider.RefreshIfNeeded(accessToken)
-			if refreshErr != nil {
-				// Check if session expired (both tokens invalid)
-				var sessionExpiredErr *token.SessionExpiredError
-				if errors.As(refreshErr, &sessionExpiredErr) {
-					return nil, fmt.Errorf("session expired - please re-authenticate: linear auth login")
-				}
-
-				// Check if no refresh token available
-				var noRefreshErr *token.NoRefreshTokenError
-				if errors.As(refreshErr, &noRefreshErr) {
-					// No refresh capability - return 401 as-is
-					return nil, fmt.Errorf("unauthorized - token may be expired or invalid: linear auth login")
-				}
-
-				// Other refresh failure
-				lastErr = fmt.Errorf("token refresh failed: %w - please re-authenticate: linear auth login", refreshErr)
-				break
-			}
-
-			// Successfully refreshed - update token for next attempt and retry
-			accessToken = newToken
-			continue
-		}
-
-		// Handle rate limiting with Retry-After header
-		// Why: Linear enforces rate limits to protect their infrastructure.
-		// When we hit these limits, they tell us exactly when we can retry
-		// via the Retry-After header. Respecting this prevents ban escalation.
-		if resp.StatusCode == http.StatusTooManyRequests {
-			retryAfter := resp.Header.Get("Retry-After")
-			if retryAfter != "" {
-				if seconds, err := strconv.Atoi(retryAfter); err == nil {
-					time.Sleep(time.Duration(seconds) * time.Second)
-					resp.Body.Close()
-					continue
-				}
-			}
-			// If no Retry-After header, use exponential backoff
-			// Why: Even without explicit guidance, we should still back off
-			// to avoid hammering the server with rapid retry attempts.
-			if attempt < maxRetries {
-				delay := time.Duration(math.Pow(2, float64(attempt))) * baseDelay * 10
-				time.Sleep(delay)
-				resp.Body.Close()
-				continue
-			}
-		}
-		
-		// Handle server errors (5xx) with retry
-		// Why: Server errors are often temporary (e.g., deployments, database
-		// issues, load problems). Retrying gives the server time to recover
-		// from transient issues that aren't the client's fault.
-		if resp.StatusCode >= 500 && attempt < maxRetries {
-			body, _ := io.ReadAll(resp.Body)
-			resp.Body.Close()
-			lastErr = fmt.Errorf("server error %d: %s", resp.StatusCode, string(body))
-			
-			delay := time.Duration(math.Pow(2, float64(attempt))) * baseDelay
-			time.Sleep(delay)
-			continue
-		}
-		
-		// For client errors or final attempt, return the response
-		// Why: 4xx errors (except 429) indicate client issues that won't
-		// be fixed by retrying. We return these immediately to let the
-		// caller handle the error appropriately.
-		return resp, nil
+		_ = resp.Body.Close()
+		sleep(wait)
 	}
-	
-	if lastErr != nil {
-		return nil, fmt.Errorf("request failed after %d retries: %w", maxRetries, lastErr)
+}
+
+// replaceToken gets a new token after Linear refused the current one
+func (bc *BaseClient) replaceToken(refused string) error {
+	_, err := bc.tokenProvider.RefreshIfNeeded(refused)
+
+	var sessionExpired *token.SessionExpiredError
+	var noRefreshToken *token.NoRefreshTokenError
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, &sessionExpired):
+		return fmt.Errorf("session expired - please re-authenticate: linear auth login")
+	case errors.As(err, &noRefreshToken):
+		return fmt.Errorf("unauthorized - token may be expired or invalid: linear auth login")
+	default:
+		return fmt.Errorf("token refresh failed: %w - please re-authenticate: linear auth login", err)
 	}
-	return nil, fmt.Errorf("request failed after %d retries", maxRetries)
+}
+
+// isTemporary reports whether a network error may go away on the next attempt
+func isTemporary(err error) bool {
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Temporary() { //nolint:staticcheck // no replacement covers these cases
+		return true
+	}
+	for _, text := range []string{"EOF", "connection reset", "broken pipe"} {
+		if strings.Contains(err.Error(), text) {
+			return true
+		}
+	}
+	return false
+}
+
+// retryWait returns how long to wait before the next attempt, and whether the
+// status code is worth another attempt at all
+func retryWait(resp *http.Response, attempt int) (time.Duration, bool) {
+	switch {
+	case resp.StatusCode == http.StatusTooManyRequests:
+		if seconds, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil {
+			return time.Duration(seconds) * time.Second, true
+		}
+		return 10 * backoff(attempt), true
+	case resp.StatusCode >= http.StatusInternalServerError:
+		return backoff(attempt), true
+	default:
+		return 0, false
+	}
+}
+
+// backoff doubles the wait with each attempt
+func backoff(attempt int) time.Duration {
+	return baseDelay << attempt
 }
 
 // executeRequest is a helper method to execute GraphQL requests

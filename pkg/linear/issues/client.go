@@ -911,9 +911,82 @@ func userFilter(userID string) map[string]interface{} {
 	if userID == core.NoUser {
 		return map[string]interface{}{"null": true}
 	}
-	return map[string]interface{}{
-		"id": map[string]interface{}{"eq": userID},
+	return idFilter("eq", userID)
+}
+
+// buildIssueFilter converts our filters to Linear's IssueFilter
+func buildIssueFilter(filters *core.IssueSearchFilters) map[string]interface{} {
+	filter := make(map[string]interface{})
+
+	for field, id := range map[string]string{"team": filters.TeamID, "project": filters.ProjectID, "cycle": filters.CycleID} {
+		if id != "" {
+			filter[field] = idFilter("eq", id)
+		}
 	}
+	for field, id := range map[string]string{"assignee": filters.AssigneeID, "delegate": filters.DelegateID} {
+		if id != "" {
+			filter[field] = userFilter(id)
+		}
+	}
+	if filters.Identifier != "" {
+		filter["identifier"] = map[string]interface{}{"eq": filters.Identifier}
+	}
+	if len(filters.StateIDs) > 0 {
+		filter["state"] = idFilter("in", filters.StateIDs)
+	}
+	if filters.Priority != nil {
+		filter["priority"] = map[string]interface{}{"eq": *filters.Priority}
+	}
+	if filters.SearchTerm != "" {
+		filter["searchableContent"] = map[string]interface{}{"contains": filters.SearchTerm}
+	}
+	if created := dateFilter(filters.CreatedAfter, filters.CreatedBefore); created != nil {
+		filter["createdAt"] = created
+	}
+	if updated := dateFilter(filters.UpdatedAfter, filters.UpdatedBefore); updated != nil {
+		filter["updatedAt"] = updated
+	}
+	addLabelFilter(filter, filters.LabelIDs, filters.ExcludeLabelIDs)
+	return filter
+}
+
+// addLabelFilter keeps issues with any of the included labels and none of the
+// excluded ones
+func addLabelFilter(filter map[string]interface{}, include, exclude []string) {
+	included := map[string]interface{}{"some": idFilter("in", include)}
+	excluded := map[string]interface{}{"every": idFilter("nin", exclude)}
+	switch {
+	case len(include) > 0 && len(exclude) > 0: // one "labels" key cannot hold both
+		filter["and"] = []interface{}{
+			map[string]interface{}{"labels": included},
+			map[string]interface{}{"labels": excluded},
+		}
+	case len(include) > 0:
+		filter["labels"] = included
+	case len(exclude) > 0:
+		filter["labels"] = excluded
+	}
+}
+
+// idFilter compares the ID of a related object
+func idFilter(operator string, value interface{}) map[string]interface{} {
+	return map[string]interface{}{"id": map[string]interface{}{operator: value}}
+}
+
+// dateFilter limits a date to a range; an empty side is open. It returns nil
+// when both sides are open.
+func dateFilter(after, before string) map[string]interface{} {
+	if after == "" && before == "" {
+		return nil
+	}
+	dates := make(map[string]interface{})
+	if after != "" {
+		dates["gte"] = after
+	}
+	if before != "" {
+		dates["lte"] = before
+	}
+	return dates
 }
 
 // SearchIssuesEnhanced searches for issues with advanced filtering options
@@ -1004,148 +1077,7 @@ func (ic *Client) SearchIssuesEnhanced(filters *core.IssueSearchFilters) (*core.
 		}
 	`
 
-	// Build filter object
-	filter := make(map[string]interface{})
-	
-	// Team filter
-	if filters.TeamID != "" {
-		// Linear's team filter requires IDComparator format
-		filter["team"] = map[string]interface{}{
-			"id": map[string]interface{}{
-				"eq": filters.TeamID,
-			},
-		}
-	}
-
-	// Project filter
-	if filters.ProjectID != "" {
-		filter["project"] = map[string]interface{}{
-			"id": map[string]interface{}{
-				"eq": filters.ProjectID,
-			},
-		}
-	}
-
-	// Identifier filter (e.g., "CEN-123")
-	// Note: Use "identifier" field for issue identifiers, not "id"
-	if filters.Identifier != "" {
-		filter["identifier"] = map[string]interface{}{
-			"eq": filters.Identifier,
-		}
-	}
-
-	// State filters
-	if len(filters.StateIDs) > 0 {
-		filter["state"] = map[string]interface{}{
-			"id": map[string]interface{}{
-				"in": filters.StateIDs,
-			},
-		}
-	}
-	
-	// Label filters (include and/or exclude)
-	hasIncludeLabels := len(filters.LabelIDs) > 0
-	hasExcludeLabels := len(filters.ExcludeLabelIDs) > 0
-	if hasIncludeLabels && hasExcludeLabels {
-		// Both include and exclude: use "and" since both target the "labels" key
-		filter["and"] = []interface{}{
-			map[string]interface{}{
-				"labels": map[string]interface{}{
-					"some": map[string]interface{}{
-						"id": map[string]interface{}{"in": filters.LabelIDs},
-					},
-				},
-			},
-			map[string]interface{}{
-				"labels": map[string]interface{}{
-					"every": map[string]interface{}{
-						"id": map[string]interface{}{"nin": filters.ExcludeLabelIDs},
-					},
-				},
-			},
-		}
-	} else if hasIncludeLabels {
-		filter["labels"] = map[string]interface{}{
-			"some": map[string]interface{}{
-				"id": map[string]interface{}{"in": filters.LabelIDs},
-			},
-		}
-	} else if hasExcludeLabels {
-		filter["labels"] = map[string]interface{}{
-			"every": map[string]interface{}{
-				"id": map[string]interface{}{"nin": filters.ExcludeLabelIDs},
-			},
-		}
-	}
-	
-	// Assignee filter
-	if filters.AssigneeID != "" {
-		filter["assignee"] = userFilter(filters.AssigneeID)
-	}
-
-	// Delegate filter
-	if filters.DelegateID != "" {
-		filter["delegate"] = userFilter(filters.DelegateID)
-	}
-	
-	// Priority filter
-	if filters.Priority != nil {
-		filter["priority"] = map[string]interface{}{
-			"eq": *filters.Priority,
-		}
-	}
-
-	// Project filter
-	if filters.ProjectID != "" {
-		filter["project"] = map[string]interface{}{
-			"id": map[string]interface{}{
-				"eq": filters.ProjectID,
-			},
-		}
-	}
-
-	// Cycle filter
-	if filters.CycleID != "" {
-		filter["cycle"] = map[string]interface{}{
-			"id": map[string]interface{}{
-				"eq": filters.CycleID,
-			},
-		}
-	}
-
-	// Search term
-	if filters.SearchTerm != "" {
-		filter["searchableContent"] = map[string]interface{}{
-			"contains": filters.SearchTerm,
-		}
-	}
-
-	// Date filters
-	if filters.CreatedAfter != "" {
-		if _, ok := filter["createdAt"]; !ok {
-			filter["createdAt"] = make(map[string]interface{})
-		}
-		filter["createdAt"].(map[string]interface{})["gte"] = filters.CreatedAfter
-	}
-	if filters.CreatedBefore != "" {
-		if _, ok := filter["createdAt"]; !ok {
-			filter["createdAt"] = make(map[string]interface{})
-		}
-		filter["createdAt"].(map[string]interface{})["lte"] = filters.CreatedBefore
-	}
-	if filters.UpdatedAfter != "" {
-		if _, ok := filter["updatedAt"]; !ok {
-			filter["updatedAt"] = make(map[string]interface{})
-		}
-		filter["updatedAt"].(map[string]interface{})["gte"] = filters.UpdatedAfter
-	}
-	if filters.UpdatedBefore != "" {
-		if _, ok := filter["updatedAt"]; !ok {
-			filter["updatedAt"] = make(map[string]interface{})
-		}
-		filter["updatedAt"].(map[string]interface{})["lte"] = filters.UpdatedBefore
-	}
-	
+	filter := buildIssueFilter(filters)
 	variables := map[string]interface{}{
 		"first": filters.Limit,
 	}
@@ -1914,17 +1846,6 @@ func buildUpdateInput(input core.UpdateIssueInput) map[string]interface{} {
 	}
 
 	return updateInput
-}
-
-// parseLinearIdentifier extracts the numeric part from a Linear issue identifier
-// Why: Linear identifiers like "ENG-123" need to be parsed to extract the
-// issue number for certain operations. This helper provides that functionality.
-func parseLinearIdentifier(identifier string) string {
-	parts := strings.Split(identifier, "-")
-	if len(parts) > 1 {
-		return parts[1]
-	}
-	return identifier
 }
 
 // ListAllIssues retrieves issues with comprehensive filtering, pagination, and sorting options

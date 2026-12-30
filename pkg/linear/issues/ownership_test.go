@@ -63,6 +63,43 @@ func TestSearchIssues_OwnershipFilters(t *testing.T) {
 	}
 }
 
+func TestSearchIssues_AllFilters(t *testing.T) {
+	type object = map[string]interface{}
+	byID := func(id string) object { return object{"id": object{"eq": id}} }
+	some := object{"some": object{"id": object{"in": []interface{}{"a"}}}}
+	every := object{"every": object{"id": object{"nin": []interface{}{"b"}}}}
+	priority := 0
+
+	tests := []struct {
+		name    string
+		filters core.IssueSearchFilters
+		want    interface{}
+	}{
+		{"no filter", core.IssueSearchFilters{}, nil},
+		{"simple filters", core.IssueSearchFilters{TeamID: "t", ProjectID: "p", CycleID: "c", Identifier: "CEN-1", StateIDs: []string{"s"}, Priority: &priority, SearchTerm: "x"},
+			object{"team": byID("t"), "project": byID("p"), "cycle": byID("c"), "identifier": object{"eq": "CEN-1"},
+				"state": object{"id": object{"in": []interface{}{"s"}}}, "priority": object{"eq": 0.0}, "searchableContent": object{"contains": "x"}}},
+		{"with labels", core.IssueSearchFilters{LabelIDs: []string{"a"}}, object{"labels": some}},
+		{"without labels", core.IssueSearchFilters{ExcludeLabelIDs: []string{"b"}}, object{"labels": every}},
+		{"with and without labels", core.IssueSearchFilters{LabelIDs: []string{"a"}, ExcludeLabelIDs: []string{"b"}},
+			object{"and": []interface{}{object{"labels": some}, object{"labels": every}}}},
+		{"dates", core.IssueSearchFilters{CreatedAfter: "1", CreatedBefore: "2", UpdatedAfter: "3", UpdatedBefore: "4"},
+			object{"createdAt": object{"gte": "1", "lte": "2"}, "updatedAt": object{"gte": "3", "lte": "4"}}},
+		{"one date", core.IssueSearchFilters{UpdatedBefore: "4"}, object{"updatedAt": object{"lte": "4"}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sent := capture(t, `{"data":{"issues":{"nodes":[]}}}`, func(c *Client) error {
+				_, err := c.SearchIssuesEnhanced(&tt.filters)
+				return err
+			})
+			if got := sent.Raw["filter"]; !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("filter = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestCreateIssue_SendsAssigneeAndDelegate(t *testing.T) {
 	sent := capture(t, `{"data":{"issueCreate":{"success":true,"issue":{"id":"1"}}}}`, func(c *Client) error {
 		_, err := c.CreateIssue(&core.IssueCreateInput{Title: "T", TeamID: "team", AssigneeID: "person", DelegateID: "agent"})

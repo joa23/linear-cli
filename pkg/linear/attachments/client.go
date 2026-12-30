@@ -218,20 +218,6 @@ content = linear_get_attachment(attachments[0].url, "base64")`)
 	return response, nil
 }
 
-// getAttachmentMetadata retrieves metadata for a specific attachment
-// Since Linear doesn't have a direct attachment(id:) query, we need to find it through issues
-func (ac *Client) getAttachmentMetadata(attachmentID string) (*core.Attachment, error) {
-	// For now, we'll create a basic attachment with just the ID
-	// The URL will be constructed or retrieved when we need to download
-	// This is a simplified approach - in a real implementation, we might cache
-	// attachment metadata from previous list operations
-	return &core.Attachment{
-		ID: attachmentID,
-		// URL will be set when we attempt download
-		// Other fields will be populated from HTTP headers during download
-	}, nil
-}
-
 // DownloadToTempFile downloads a private Linear URL with auth (adds Bearer header
 // automatically for uploads.linear.app URLs), saves content to a temp file, and
 // returns the file path. Uses Content-Disposition header to determine the original

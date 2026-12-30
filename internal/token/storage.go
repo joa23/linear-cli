@@ -143,21 +143,6 @@ func GetDefaultTokenPath() string {
 	return filepath.Join(homeDir, ".config", "linear", "token")
 }
 
-// LoadTokenWithFallback loads token from default location with env var fallback
-func LoadTokenWithFallback() string {
-	// Try to load from default token storage
-	storage := NewStorage(GetDefaultTokenPath())
-	if storage.TokenExists() {
-		token, err := storage.LoadToken()
-		if err == nil && token != "" {
-			return token
-		}
-	}
-
-	// Fall back to environment variables
-	return LoadTokenFromEnv()
-}
-
 // LoadTokenFromEnv loads a Linear token from environment variables.
 // Uses LINEAR_API_KEY as the canonical env var for direct API-key auth.
 func LoadTokenFromEnv() string {
