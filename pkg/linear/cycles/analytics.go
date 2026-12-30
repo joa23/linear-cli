@@ -10,18 +10,18 @@ import (
 
 // CycleMetrics represents calculated metrics for a single cycle
 type CycleMetrics struct {
-	CycleID            string
-	CycleName          string
-	StartDate          string
-	EndDate            string
-	CompletedAt        *string
+	CycleID     string
+	CycleName   string
+	StartDate   string
+	EndDate     string
+	CompletedAt *string
 
 	// Scope metrics
-	InitialScope       int     // scopeHistory[0] or sum of initial issue estimates
-	FinalScope         int     // scopeHistory[last] or sum of final issue estimates
-	CompletedScope     int     // completedScopeHistory[last] or sum of completed issue estimates
-	ScopeCreep         int     // finalScope - initialScope
-	ScopeCreepPercent  float64 // (scopeCreep / initialScope) * 100
+	InitialScope      int     // scopeHistory[0] or sum of initial issue estimates
+	FinalScope        int     // scopeHistory[last] or sum of final issue estimates
+	CompletedScope    int     // completedScopeHistory[last] or sum of completed issue estimates
+	ScopeCreep        int     // finalScope - initialScope
+	ScopeCreepPercent float64 // (scopeCreep / initialScope) * 100
 
 	// Completion metrics
 	CompletionRate float64 // (completedScope / finalScope) * 100
@@ -38,11 +38,11 @@ type CycleAnalysis struct {
 	Metrics    []CycleMetrics
 
 	// Summary statistics
-	AvgVelocity         float64 // average completedScope
-	AvgCompletionRate   float64
-	AvgScopeCreep       float64
+	AvgVelocity          float64 // average completedScope
+	AvgCompletionRate    float64
+	AvgScopeCreep        float64
 	AvgScopeCreepPercent float64
-	AvgThroughput       float64
+	AvgThroughput        float64
 
 	// Statistical measures
 	StdDevVelocity float64
@@ -53,13 +53,13 @@ type CycleAnalysis struct {
 
 // CapacityRecommendation represents suggested cycle scope based on historical data
 type CapacityRecommendation struct {
-	ConservativeScope  int     // Points that 4 of 5 cycles reached (P20)
-	TargetScope        int     // Median velocity
-	OptimisticScope    int     // Points that 1 of 5 cycles reached (P80)
-	ConservativeIssues int     // Based on avg points/issue
+	ConservativeScope  int // Points that 4 of 5 cycles reached (P20)
+	TargetScope        int // Median velocity
+	OptimisticScope    int // Points that 1 of 5 cycles reached (P80)
+	ConservativeIssues int // Based on avg points/issue
 	TargetIssues       int
 	OptimisticIssues   int
-	Rationale          string  // Explanation of calculation
+	Rationale          string // Explanation of calculation
 }
 
 // CalculateCycleMetrics calculates metrics for a single cycle
@@ -129,20 +129,14 @@ func calculateUserMetrics(metrics *CycleMetrics, userIssues []core.Issue) *Cycle
 	completedScope := 0
 
 	for _, issue := range userIssues {
-		// Add estimate to initial scope
-		if issue.Estimate != nil {
-			metrics.InitialScope += int(*issue.Estimate)
-			metrics.FinalScope += int(*issue.Estimate)
-		}
-
+		points := pointsOf(issue)
+		metrics.InitialScope += points
+		metrics.FinalScope += points
 		metrics.InitialIssueCount++
 
-		// Check if issue is completed (in a completed state)
 		if isCompletedState(issue.State.Name) {
 			completedCount++
-			if issue.Estimate != nil {
-				completedScope += int(*issue.Estimate)
-			}
+			completedScope += points
 		}
 	}
 
@@ -160,6 +154,15 @@ func calculateUserMetrics(metrics *CycleMetrics, userIssues []core.Issue) *Cycle
 	}
 
 	return metrics
+}
+
+// pointsOf returns the estimate of an issue. Without one it counts as one
+// point, as in Linear's own history of a cycle.
+func pointsOf(issue core.Issue) int {
+	if issue.Estimate == nil {
+		return 1
+	}
+	return int(*issue.Estimate)
 }
 
 // isCompletedState checks if an issue state indicates completion

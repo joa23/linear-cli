@@ -51,6 +51,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `tasks export` left out blockers without a word when it could not read them.
 - The skills and the README showed flags that do not exist. A test now checks every example.
 - `cycles analyze --assignee` read only the first 100 issues of a cycle, so the points of a person were too low in larger cycles. `--count` above 100 is now an error; it silently became 10.
+- `cycles analyze --assignee` counted issues without an estimate as 0 points, but the team analysis counts them as 1. Both count 1 now.
 - `--cycle next` is documented but did not exist.
 - `projects list`, team lists and label lists stopped without a word. Projects now have `--after`; teams and labels are read completely.
 - With `--output json`, a list that has more results says so on stderr. The JSON does not change.
