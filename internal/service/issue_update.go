@@ -198,14 +198,9 @@ func (s *IssueService) teamOf(issue *core.Issue) (string, error) {
 // addBlockers records which issues must be done before this one. Both lists
 // mean the same to Linear; they differ only in the flag the user typed.
 func (s *IssueService) addBlockers(identifier string, dependsOn, blockedBy []string) error {
-	for _, blocker := range dependsOn {
+	for _, blocker := range append(append([]string{}, dependsOn...), blockedBy...) {
 		if err := s.client.CreateRelation(blocker, identifier, core.RelationBlocks); err != nil {
-			return fmt.Errorf("failed to create depends-on relation for %s: %w", blocker, err)
-		}
-	}
-	for _, blocker := range blockedBy {
-		if err := s.client.CreateRelation(blocker, identifier, core.RelationBlocks); err != nil {
-			return fmt.Errorf("failed to create blocked-by relation for %s: %w", blocker, err)
+			return fmt.Errorf("failed to record that %s blocks %s: %w", blocker, identifier, err)
 		}
 	}
 	return nil

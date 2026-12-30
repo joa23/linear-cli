@@ -585,125 +585,66 @@ func newIssuesReactCmd() *cobra.Command {
 }
 
 func newIssuesDependenciesCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "dependencies <issue-id>",
-		Short: "List issue dependencies (what it depends on)",
-		Long:  "Show compressed list of issues this ticket depends on. Uses metadata or URL references.",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			issueID := args[0]
-			deps, err := getDeps(cmd)
-			if err != nil {
-				return err
-			}
-
-			issue, err := deps.Client.Issues.GetIssue(issueID)
-			if err != nil {
-				return fmt.Errorf("failed to get issue: %w", err)
-			}
-
-			// Check metadata for dependency info
-			depIssues := []string{}
-			if metadata, ok := issue.Metadata["dependencies"].([]interface{}); ok {
-				for _, dep := range metadata {
-					if depStr, ok := dep.(string); ok {
-						depIssues = append(depIssues, depStr)
-					}
-				}
-			}
-
-			if len(depIssues) == 0 {
-				fmt.Println("none")
-				return nil
-			}
-
-			fmt.Printf("%v\n", depIssues)
-			return nil
-		},
-	}
+	return newIssueLinksCmd("dependencies", "List issue dependencies (what it depends on)",
+		"List the issues that must be done before this one. Linear has one kind of link for this, so the result is the same as 'issues blocked-by'.", blockersOf)
 }
 
 func newIssuesBlockedByCmd() *cobra.Command {
+	return newIssueLinksCmd("blocked-by", "List issues blocking this one",
+		"List the issues that block this one, with their state. A finished issue does not block any more.", blockersOf)
+}
+
+func newIssuesBlockingCmd() *cobra.Command {
+	return newIssueLinksCmd("blocking", "List issues blocked by this one",
+		"List the issues that wait for this one, with their state.", blockedBy)
+}
+
+// newIssueLinksCmd builds a command that lists one side of an issue's links
+func newIssueLinksCmd(name, short, long string, links func(*core.IssueWithRelations) []core.IssueMinimal) *cobra.Command {
 	return &cobra.Command{
-		Use:   "blocked-by <issue-id>",
-		Short: "List issues blocking this one",
-		Long:  "Show compressed list of issues that are blocking this ticket.",
+		Use:   name + " <issue-id>",
+		Short: short,
+		Long:  long,
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			issueID := args[0]
 			deps, err := getDeps(cmd)
 			if err != nil {
 				return err
 			}
-
-			issue, err := deps.Client.Issues.GetIssue(issueID)
+			issue, err := deps.Client.Issues.GetIssueWithRelations(args[0])
 			if err != nil {
 				return fmt.Errorf("failed to get issue: %w", err)
 			}
-
-			// Check if blocked in metadata or description
-			blockedIssues := []string{}
-			if blockList, ok := issue.Metadata["blocked_by"].([]interface{}); ok {
-				for _, blocker := range blockList {
-					if blockerStr, ok := blocker.(string); ok {
-						blockedIssues = append(blockedIssues, blockerStr)
-					}
-				}
-			}
-
-			// Check description for "Blocked by:" mentions
-			if len(blockedIssues) == 0 && issue.Description != "" {
-				// Simple extraction - in practice would be more sophisticated
-				fmt.Println("check description or Linear UI for blocking issues")
-				return nil
-			}
-
-			if len(blockedIssues) == 0 {
+			linked := links(issue)
+			if len(linked) == 0 {
 				fmt.Println("none")
-				return nil
 			}
-
-			fmt.Printf("%v\n", blockedIssues)
+			for _, other := range linked {
+				fmt.Printf("%s [%s] %s\n", other.Identifier, other.State.Name, other.Title)
+			}
 			return nil
 		},
 	}
 }
 
-func newIssuesBlockingCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "blocking <issue-id>",
-		Short: "List issues blocked by this one",
-		Long:  "Show compressed list of issues that are blocked by this ticket.",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			issueID := args[0]
-			deps, err := getDeps(cmd)
-			if err != nil {
-				return err
-			}
-
-			issue, err := deps.Client.Issues.GetIssue(issueID)
-			if err != nil {
-				return fmt.Errorf("failed to get issue: %w", err)
-			}
-
-			// Check metadata for blocked issues
-			blockingIssues := []string{}
-			if blockList, ok := issue.Metadata["blocking"].([]interface{}); ok {
-				for _, blocked := range blockList {
-					if blockedStr, ok := blocked.(string); ok {
-						blockingIssues = append(blockingIssues, blockedStr)
-					}
-				}
-			}
-
-			if len(blockingIssues) == 0 {
-				fmt.Println("none")
-				return nil
-			}
-
-			fmt.Printf("%v\n", blockingIssues)
-			return nil
-		},
+// blockersOf returns the issues that must be done before this one
+func blockersOf(issue *core.IssueWithRelations) []core.IssueMinimal {
+	var blockers []core.IssueMinimal
+	for _, link := range issue.InverseRelations.Nodes {
+		if link.Type == core.RelationBlocks && link.Issue != nil {
+			blockers = append(blockers, *link.Issue)
+		}
 	}
+	return blockers
+}
+
+// blockedBy returns the issues that wait for this one
+func blockedBy(issue *core.IssueWithRelations) []core.IssueMinimal {
+	var blocked []core.IssueMinimal
+	for _, link := range issue.Relations.Nodes {
+		if link.Type == core.RelationBlocks && link.RelatedIssue != nil {
+			blocked = append(blocked, *link.RelatedIssue)
+		}
+	}
+	return blocked
 }

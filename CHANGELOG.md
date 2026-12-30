@@ -46,6 +46,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `issues comments` cut each comment at 200 characters. It shows the full text, oldest first. The documented `--last` flag now exists.
 - `issues comment` and `issues reply` said they read stdin without a flag, but they did not. Use `--body -`.
 - Shortened titles could cut an umlaut or emoji in half.
+- `issues blocked-by`, `issues blocking` and `issues dependencies` did not read Linear's links and answered "none" for blocked issues.
+- If `issues create` cannot add a `--blocked-by` or `--depends-on` link, the error names the created issue, so it is not created a second time.
+- `tasks export` left out blockers without a word when it could not read them.
 - `issues react` always failed. It works now for issues and comments.
 - `issues comments` stopped at 50 comments. It reads all of them.
 - `--cycle current` is documented but did not exist. A cycle such as "2026 planning" was read as cycle number 2026, and an exact cycle name lost to longer names.

@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -109,5 +110,52 @@ func TestSearch_DependencyFilters(t *testing.T) {
 				t.Errorf("only %v, not %v, blocked %v", client.filters.IDs, client.filters.ExcludeIDs, client.filters.Blocked)
 			}
 		})
+	}
+}
+
+// linkFailureClient creates the issue but cannot link it
+type linkFailureClient struct{ ownershipClient }
+
+func (*linkFailureClient) CreateRelation(string, string, core.IssueRelationType) error {
+	return errors.New("no such issue")
+}
+
+// Without the identifier in the error, a caller repeats the create command and
+// gets a second issue.
+func TestCreate_FailedLinkNamesTheCreatedIssue(t *testing.T) {
+	_, err := NewIssueService(&linkFailureClient{}, format.New()).
+		Create(&CreateIssueInput{Title: "t", TeamID: "QA", BlockedBy: []string{"QA-404"}}, format.OutputText)
+	if err == nil || !strings.Contains(err.Error(), "QA-1 was created") || !strings.Contains(err.Error(), "QA-404") {
+		t.Errorf("error = %v", err)
+	}
+}
+
+// treeClient answers for the task export: P has the child F; see testGraph
+type treeClient struct {
+	IssueClientOperations
+	graph *graphClient
+}
+
+func (c *treeClient) IssueClient() *issues.Client { return c.graph.issues }
+func (c *treeClient) GetIssue(id string) (*core.Issue, error) {
+	issue := &core.Issue{ID: id + "-id", Identifier: id}
+	if id == "P" {
+		issue.Children.Nodes = []core.SubIssue{{Identifier: "F"}}
+	}
+	return issue, nil
+}
+
+func TestTaskExport_FollowsChildrenAndBlockers(t *testing.T) {
+	service := NewTaskExportService(&treeClient{graph: newGraphClient(t)})
+	result, err := service.Export("P", "", true) // F is a child of P; E blocks F; D blocks E
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.TotalTasks != 4 || result.DependencyCount != 3 {
+		t.Errorf("got %d tasks and %d links, want 4 and 3", result.TotalTasks, result.DependencyCount)
+	}
+	_, err = service.Export("A", "", true)
+	if err == nil || !strings.Contains(err.Error(), "A, B, C") {
+		t.Errorf("the loop is not reported: %v", err)
 	}
 }

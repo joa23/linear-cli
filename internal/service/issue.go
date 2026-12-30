@@ -78,8 +78,8 @@ type CreateIssueInput struct {
 	Estimate    *float64
 	DueDate     string
 	LabelIDs    []string
-	DependsOn   []string // Issue identifiers this issue depends on (stored in metadata)
-	BlockedBy   []string // Issue identifiers that block this issue (stored in metadata)
+	DependsOn   []string // Issue identifiers this issue depends on
+	BlockedBy   []string // Issue identifiers that block this issue
 }
 
 // Create creates a new issue
@@ -151,7 +151,7 @@ func (s *IssueService) Create(input *CreateIssueInput, outputType format.OutputT
 	}
 
 	if err := s.addBlockers(issue.Identifier, input.DependsOn, input.BlockedBy); err != nil {
-		return "", err
+		return "", fmt.Errorf("%s was created (%s), so do not create it again, but its links are incomplete: %w", issue.Identifier, issue.URL, err)
 	}
 
 	// Report the created issue, never the description it was created with: an
