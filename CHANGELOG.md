@@ -29,6 +29,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `issues list` and `search` never returned the delegate of an issue.
 - `linear init` no longer removes other settings from `.linear.yaml`.
 - Login files are replaced in one step, so parallel sessions never read a half-written file.
+- `issues update` moved an issue to the default team in `.linear.yaml`. Only an explicit `--team` moves it now.
+- `issues update --remove-labels` could not remove the last label.
+- `cycles analyze --assignee` counted the whole team's points in cycles where the person had no issues.
+- `search` with a dependency filter ignored `--output json`, `--exclude-labels`, `--created-*` and `--format`.
+- `search --priority 0` ignored the filter. `--priority` also accepts names such as `high`.
 
 ## [1.11.0] - 2026-09-13
 
