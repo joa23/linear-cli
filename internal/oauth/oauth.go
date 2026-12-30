@@ -1,10 +1,13 @@
 package oauth
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"time"
@@ -110,107 +113,6 @@ func (h *Handler) GetAppAuthorizationURL(redirectURI, state string) string {
 	return linearAuthURL + "?" + params.Encode()
 }
 
-// HandleCallback handles the OAuth callback and exchanges code for token.
-// It starts a temporary HTTP server to receive the callback, validates the
-// state parameter for CSRF protection, and exchanges the authorization code
-// for an access token.
-//
-// Why temporary server: CLI applications can't receive HTTP callbacks directly.
-// We start a local server just long enough to receive the callback, then shut
-// it down immediately after getting the authorization code.
-func (h *Handler) HandleCallback(port, expectedState string) (string, error) {
-	// Channel to receive the authorization code
-	// Why buffered channels: Prevents goroutine blocking if the handler
-	// completes before the main function reads from the channel.
-	codeChan := make(chan string, 1)
-	errChan := make(chan error, 1)
-	stateChan := make(chan string, 1)
-
-	// Create HTTP server to handle callback
-	mux := http.NewServeMux()
-	mux.HandleFunc("/oauth-callback", func(w http.ResponseWriter, r *http.Request) {
-		// Extract code and state from callback
-		query := r.URL.Query()
-		code := query.Get("code")
-		state := query.Get("state")
-		errorParam := query.Get("error")
-
-		if errorParam != "" {
-			errChan <- fmt.Errorf("OAuth error: %s", errorParam)
-			http.Error(w, "Authorization failed", http.StatusBadRequest)
-			return
-		}
-
-		if code == "" {
-			errChan <- fmt.Errorf("no authorization code received")
-			http.Error(w, "No authorization code", http.StatusBadRequest)
-			return
-		}
-
-		// Send code and state to channels
-		codeChan <- code
-		stateChan <- state
-
-		// Send success response
-		w.Header().Set("Content-Type", "text/html")
-		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(`
-			<html>
-				<body>
-					<h1>Authorization Successful!</h1>
-					<p>You can close this window and return to the terminal.</p>
-				</body>
-			</html>
-		`))
-	})
-
-	// Start server
-	server := &http.Server{
-		Addr:    ":" + port,
-		Handler: mux,
-	}
-
-	go func() {
-		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			errChan <- fmt.Errorf("failed to start callback server: %w", err)
-		}
-	}()
-
-	// Wait for callback or timeout
-	var code, state string
-	timeout := time.After(5 * time.Minute) // 5 minute timeout
-
-	select {
-	case code = <-codeChan:
-		state = <-stateChan
-
-		// Verify state parameter
-		if state != expectedState {
-			return "", fmt.Errorf("state parameter mismatch")
-		}
-
-		// Exchange code for token
-		tokenResp, err := h.exchangeCodeForToken(code, fmt.Sprintf("http://localhost:%s/oauth-callback", port))
-		if err != nil {
-			return "", fmt.Errorf("failed to exchange code for token: %w", err)
-		}
-
-		// Shutdown server
-		server.Close()
-
-		// Return just access token for backward compatibility
-		return tokenResp.AccessToken, nil
-
-	case err := <-errChan:
-		server.Close()
-		return "", err
-
-	case <-timeout:
-		server.Close()
-		return "", fmt.Errorf("OAuth flow timed out")
-	}
-}
-
 // exchangeCodeForToken exchanges authorization code for access token
 func (h *Handler) exchangeCodeForToken(code, redirectURI string) (*TokenResponse, error) {
 	// Prepare form data for token exchange
@@ -246,96 +148,88 @@ func (h *Handler) exchangeCodeForToken(code, redirectURI string) (*TokenResponse
 	return &tokenResp, nil
 }
 
-// HandleCallbackWithFullResponse handles the OAuth callback and returns full token response.
-// This is the new preferred method that captures refresh tokens for automatic token refresh.
-func (h *Handler) HandleCallbackWithFullResponse(port, expectedState string) (*TokenResponse, error) {
-	// Channel to receive the authorization code
-	codeChan := make(chan string, 1)
-	errChan := make(chan error, 1)
-	stateChan := make(chan string, 1)
+// loginTimeout is how long we wait for the user to finish in the browser
+const loginTimeout = 5 * time.Minute
 
-	// Create HTTP server to handle callback
-	mux := http.NewServeMux()
-	mux.HandleFunc("/oauth-callback", func(w http.ResponseWriter, r *http.Request) {
-		// Extract code and state from callback
-		query := r.URL.Query()
-		code := query.Get("code")
-		state := query.Get("state")
-		errorParam := query.Get("error")
-
-		if errorParam != "" {
-			errChan <- fmt.Errorf("OAuth error: %s", errorParam)
-			http.Error(w, "Authorization failed", http.StatusBadRequest)
-			return
+// HandleCallback waits until the browser comes back from Linear, and exchanges
+// the code it brings for a token. A command line program has no address that
+// Linear can call, so it runs a small web server for this one request.
+func (h *Handler) HandleCallback(port, expectedState string) (*TokenResponse, error) {
+	type result struct {
+		code string
+		err  error
+	}
+	results := make(chan result, 1)
+	report := func(r result) {
+		select {
+		case results <- r:
+		default: // only the first answer counts
 		}
-
-		if code == "" {
-			errChan <- fmt.Errorf("no authorization code received")
-			http.Error(w, "No authorization code", http.StatusBadRequest)
-			return
-		}
-
-		// Send code and state to channels
-		codeChan <- code
-		stateChan <- state
-
-		// Send success response
-		w.Header().Set("Content-Type", "text/html")
-		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(`
-			<html>
-				<body>
-					<h1>Authorization Successful!</h1>
-					<p>You can close this window and return to the terminal.</p>
-				</body>
-			</html>
-		`))
-	})
-
-	// Start server
-	server := &http.Server{
-		Addr:    ":" + port,
-		Handler: mux,
 	}
 
+	mux := http.NewServeMux()
+	mux.HandleFunc("/oauth-callback", func(w http.ResponseWriter, r *http.Request) {
+		code, err := codeFromCallback(r.URL.Query(), expectedState)
+		if err != nil {
+			http.Error(w, "Authorization failed", http.StatusBadRequest)
+		} else {
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = io.WriteString(w, successPage)
+		}
+		report(result{code, err})
+	})
+	server := &http.Server{Addr: ":" + port, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
-		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			errChan <- fmt.Errorf("failed to start callback server: %w", err)
+		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			report(result{err: fmt.Errorf("failed to start callback server: %w", err)})
 		}
 	}()
-
-	// Wait for callback or timeout
-	var code, state string
-	timeout := time.After(5 * time.Minute) // 5 minute timeout
+	defer shutDown(server)
 
 	select {
-	case code = <-codeChan:
-		state = <-stateChan
-
-		// Verify state parameter
-		if state != expectedState {
-			return nil, fmt.Errorf("state parameter mismatch")
+	case r := <-results:
+		if r.err != nil {
+			return nil, r.err
 		}
-
-		// Exchange code for token
-		tokenResp, err := h.exchangeCodeForToken(code, fmt.Sprintf("http://localhost:%s/oauth-callback", port))
+		tokens, err := h.exchangeCodeForToken(r.code, fmt.Sprintf("http://localhost:%s/oauth-callback", port))
 		if err != nil {
 			return nil, fmt.Errorf("failed to exchange code for token: %w", err)
 		}
-
-		// Shutdown server
-		server.Close()
-
-		return tokenResp, nil
-
-	case err := <-errChan:
-		server.Close()
-		return nil, err
-
-	case <-timeout:
-		server.Close()
+		return tokens, nil
+	case <-time.After(loginTimeout):
 		return nil, fmt.Errorf("OAuth flow timed out")
 	}
+}
+
+const successPage = `
+<html>
+	<body>
+		<h1>Authorization Successful!</h1>
+		<p>You can close this window and return to the terminal.</p>
+	</body>
+</html>
+`
+
+// codeFromCallback checks what the browser brought back. The state proves that
+// it belongs to the login that we started.
+func codeFromCallback(query url.Values, expectedState string) (string, error) {
+	if reason := query.Get("error"); reason != "" {
+		return "", fmt.Errorf("OAuth error: %s", reason)
+	}
+	if query.Get("state") != expectedState {
+		return "", fmt.Errorf("state parameter mismatch")
+	}
+	if query.Get("code") == "" {
+		return "", fmt.Errorf("no authorization code received")
+	}
+	return query.Get("code"), nil
+}
+
+// shutDown lets the browser receive its page before the server stops
+func shutDown(server *http.Server) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_ = server.Shutdown(ctx)
 }
 
 // RefreshAccessToken uses a refresh token to obtain a new access token.

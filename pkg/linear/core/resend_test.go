@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -29,15 +30,15 @@ func TestExecuteRequest_DoesNotRepeatChanges(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			sleep = func(time.Duration) {}
 			defer func() { sleep = time.Sleep }()
-			calls := 0
+			var calls atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				calls++
-				if calls == 1 && tt.failure == 0 {
+				first := calls.Add(1) == 1
+				if first && tt.failure == 0 {
 					conn, _, _ := w.(http.Hijacker).Hijack()
 					_ = conn.Close()
 					return
 				}
-				if calls == 1 {
+				if first {
 					w.WriteHeader(tt.failure)
 				}
 				_, _ = io.WriteString(w, `{"data":{}}`)
@@ -45,8 +46,8 @@ func TestExecuteRequest_DoesNotRepeatChanges(t *testing.T) {
 			defer server.Close()
 			client := &BaseClient{tokenProvider: &fakeTokens{current: "old"}, HTTPClient: server.Client(), baseURL: server.URL}
 			err := client.ExecuteRequest(tt.query, nil, nil)
-			if calls != tt.wantCalls {
-				t.Errorf("sent %d times, want %d", calls, tt.wantCalls)
+			if got := int(calls.Load()); got != tt.wantCalls {
+				t.Errorf("sent %d times, want %d", got, tt.wantCalls)
 			}
 			var uncertain *UncertainChangeError
 			if wantUncertain := tt.wantCalls == 1; errors.As(err, &uncertain) != wantUncertain || (err != nil) != wantUncertain {

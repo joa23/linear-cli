@@ -1,7 +1,6 @@
 package metadata
 
 import (
-
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -69,7 +68,7 @@ func InjectMetadataIntoDescription(description string, metadata map[string]inter
 		// No metadata to inject
 		return description
 	}
-	
+
 	// Convert metadata to pretty-printed JSON
 	// Why: Pretty printing makes the metadata human-readable if someone
 	// expands the collapsible section in the Linear UI.
@@ -81,7 +80,7 @@ func InjectMetadataIntoDescription(description string, metadata map[string]inter
 		fmt.Printf("Warning: Failed to marshal metadata: %v\n", err)
 		return description
 	}
-	
+
 	// Remove any existing metadata section
 	// Why: We want to avoid duplicate metadata sections which could
 	// cause confusion and parsing issues.
@@ -90,12 +89,12 @@ func InjectMetadataIntoDescription(description string, metadata map[string]inter
 		cleanDescription = metadataRegex.ReplaceAllString(description, "")
 		cleanDescription = strings.TrimSpace(cleanDescription)
 	}
-	
+
 	// Create the metadata section
 	// Why: The specific format with emoji and markdown ensures consistent
 	// rendering across different contexts and makes it easily identifiable.
 	metadataSection := fmt.Sprintf("<details><summary>🤖 Metadata</summary>\n\n```json\n%s\n```\n</details>", string(jsonBytes))
-	
+
 	// Append metadata section to description
 	// Why: Appending at the end keeps the main description content at the
 	// top where it's most visible and relevant to users.
@@ -113,14 +112,32 @@ func InjectMetadataIntoDescription(description string, metadata map[string]inter
 func UpdateDescriptionPreservingMetadata(oldDescription, newDescription string) string {
 	// Extract metadata from old description
 	metadata, _ := ExtractMetadataFromDescription(oldDescription)
-	
+
 	// If there was metadata, inject it into the new description
 	// Why: This ensures metadata isn't accidentally lost when users update
 	// descriptions through various interfaces.
 	if metadata != nil && len(metadata) > 0 {
 		return InjectMetadataIntoDescription(newDescription, metadata)
 	}
-	
+
 	// No metadata to preserve
 	return newDescription
+}
+
+// Split removes the metadata section from a text and returns the metadata
+func Split(text *string) map[string]interface{} {
+	if *text == "" {
+		return nil
+	}
+	found, clean := ExtractMetadataFromDescription(*text)
+	*text = clean
+	return found
+}
+
+// Join adds metadata to a text; without metadata the text stays as it is
+func Join(text string, metadata map[string]interface{}) string {
+	if len(metadata) == 0 {
+		return text
+	}
+	return InjectMetadataIntoDescription(text, metadata)
 }

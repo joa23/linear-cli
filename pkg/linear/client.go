@@ -1,11 +1,12 @@
 package linear
 
 import (
-	"fmt"
 	"net/http"
 	"os"
 
 	"github.com/joa23/linear-cli/internal/config"
+	"github.com/joa23/linear-cli/internal/oauth"
+	"github.com/joa23/linear-cli/internal/token"
 	"github.com/joa23/linear-cli/pkg/linear/attachments"
 	"github.com/joa23/linear-cli/pkg/linear/comments"
 	"github.com/joa23/linear-cli/pkg/linear/core"
@@ -17,8 +18,6 @@ import (
 	"github.com/joa23/linear-cli/pkg/linear/teams"
 	"github.com/joa23/linear-cli/pkg/linear/users"
 	"github.com/joa23/linear-cli/pkg/linear/workflows"
-	"github.com/joa23/linear-cli/internal/oauth"
-	"github.com/joa23/linear-cli/internal/token"
 )
 
 // Client represents the main Linear API client that orchestrates all sub-clients.
@@ -63,29 +62,7 @@ func NewClient(apiToken string) *Client {
 // authMode should be "user" or "agent". Empty string defaults to email suffix detection
 // for backward compatibility with existing tokens.
 func NewClientWithAuthMode(apiToken string, authMode string) *Client {
-	// Create the base client with shared HTTP functionality
-	base := core.NewBaseClient(apiToken)
-
-	// Initialize the main client with all sub-clients
-	client := &Client{
-		base:          base,
-		Issues:        issues.NewClient(base),
-		Projects:      projects.NewClient(base),
-		Comments:      comments.NewClient(base),
-		Teams:         teams.NewClient(base),
-		Notifications: users.NewNotificationClient(base),
-		Workflows:     workflows.NewClient(base),
-		Attachments:   attachments.NewClient(base),
-		Cycles:        cycles.NewClient(base),
-		Documents:     documents.NewClient(base),
-		apiToken:      apiToken,
-		authMode:      authMode,
-	}
-
-	// Initialize resolver with the client
-	client.resolver = NewResolver(client)
-
-	return client
+	return newClient(core.NewBaseClient(apiToken), apiToken, authMode)
 }
 
 // NewClientWithTokenPath creates a new Linear API client with token loading.
@@ -94,56 +71,29 @@ func NewClientWithAuthMode(apiToken string, authMode string) *Client {
 // - Whether OAuth credentials are configured
 func NewClientWithTokenPath(tokenPath string) *Client {
 	storage := token.NewStorage(tokenPath)
-	var provider token.TokenProvider
-	var apiToken string // For backward compatibility
-	var authMode string // Preserve auth mode from token data
-
-	// Try to load from stored token first
 	if storage.TokenExists() {
-		tokenData, err := storage.LoadTokenData()
-		if err == nil {
-			apiToken = tokenData.AccessToken
-			authMode = tokenData.AuthMode
-
-			// Check if OAuth credentials available for refresh
-			cfgManager := config.NewManager("")
-			cfg, _ := cfgManager.Load()
-
-			clientID := cfg.Linear.ClientID
-			clientSecret := cfg.Linear.ClientSecret
-
-			// Also check env vars
-			if clientID == "" {
-				clientID = os.Getenv("LINEAR_CLIENT_ID")
-			}
-			if clientSecret == "" {
-				clientSecret = os.Getenv("LINEAR_CLIENT_SECRET")
-			}
-
-			// If OAuth credentials available AND token has refresh capability
-			if clientID != "" && clientSecret != "" && tokenData.RefreshToken != "" {
-				oauthHandler := oauth.NewHandlerWithClient(clientID, clientSecret, core.GetSharedHTTPClient())
-				refresherAdapter := oauth.NewRefresherAdapter(oauthHandler)
-				refresher := token.NewRefresher(storage, refresherAdapter)
-				provider = token.NewRefreshingProvider(refresher)
-			} else {
-				// No refresh capability - use static provider
-				provider = token.NewStaticProvider(tokenData.AccessToken)
-			}
+		if stored, err := storage.LoadTokenData(); err == nil {
+			return newClient(core.NewBaseClientWithProvider(storedTokenProvider(storage, stored)), stored.AccessToken, stored.AuthMode)
 		}
 	}
-
-	// Fall back to environment variable if no stored token
-	if provider == nil {
-		apiToken = token.LoadTokenFromEnv()
-		if apiToken == "" {
-			// No token available at all
-			return nil
-		}
-		provider = token.NewStaticProvider(apiToken)
+	if apiToken := token.LoadTokenFromEnv(); apiToken != "" {
+		return newClient(core.NewBaseClientWithProvider(token.NewStaticProvider(apiToken)), apiToken, "")
 	}
+	return nil // not logged in
+}
 
-	return newClientWithProvider(provider, apiToken, authMode)
+// storedTokenProvider renews the token when it expires, if that is possible
+func storedTokenProvider(storage *token.Storage, stored *token.TokenData) token.TokenProvider {
+	clientID, clientSecret := os.Getenv("LINEAR_CLIENT_ID"), os.Getenv("LINEAR_CLIENT_SECRET")
+	if cfg, err := config.NewManager("").Load(); err == nil {
+		clientID = firstNonEmpty(cfg.Linear.ClientID, clientID)
+		clientSecret = firstNonEmpty(cfg.Linear.ClientSecret, clientSecret)
+	}
+	if clientID == "" || clientSecret == "" || stored.RefreshToken == "" {
+		return token.NewStaticProvider(stored.AccessToken)
+	}
+	handler := oauth.NewHandlerWithClient(clientID, clientSecret, core.GetSharedHTTPClient())
+	return token.NewRefreshingProvider(token.NewRefresher(storage, oauth.NewRefresherAdapter(handler)))
 }
 
 // AgentLogin identifies one named agent: its Linear app and stored token
@@ -167,16 +117,13 @@ func NewAgentClient(login AgentLogin) *Client {
 		}
 	}
 
-	client := newClientWithProvider(token.NewAgentProvider(storage, handler.RequestAgentToken), apiToken, "agent")
+	client := newClient(core.NewBaseClientWithProvider(token.NewAgentProvider(storage, handler.RequestAgentToken)), apiToken, "agent")
 	client.agentOwner = login.Owner
 	return client
 }
 
-// newClientWithProvider builds a client with all its sub-clients
-func newClientWithProvider(provider token.TokenProvider, apiToken, authMode string) *Client {
-	base := core.NewBaseClientWithProvider(provider)
-
-	// Initialize the main client with all sub-clients
+// newClient builds a client with all its sub-clients
+func newClient(base *core.BaseClient, apiToken, authMode string) *Client {
 	client := &Client{
 		base:          base,
 		Issues:        issues.NewClient(base),
@@ -192,7 +139,6 @@ func newClientWithProvider(provider token.TokenProvider, apiToken, authMode stri
 		authMode:      authMode,
 	}
 
-	// Initialize resolver with the client
 	client.resolver = NewResolver(client)
 
 	return client
@@ -295,18 +241,10 @@ func (c *Client) CreateIssue(input *core.IssueCreateInput) (*core.Issue, error) 
 // This is the preferred method for getting issues as it intelligently chooses
 // whether to include parent or project context based on the issue's relationships.
 func (c *Client) GetIssue(identifierOrID string) (*core.Issue, error) {
-	// Resolve identifier to UUID if needed
-	// Linear's issue(id:) query accepts UUIDs but not identifiers,
-	// so we use SearchIssuesEnhanced with identifier filter for identifiers
-	issueID := identifierOrID
-	if identifiers.IsIssueIdentifier(identifierOrID) {
-		resolvedID, err := c.resolver.ResolveIssue(identifierOrID)
-		if err != nil {
-			return nil, err
-		}
-		issueID = resolvedID
+	issueID, err := c.issueID(identifierOrID)
+	if err != nil {
+		return nil, err
 	}
-
 	return c.Issues.GetIssueWithBestContext(issueID)
 }
 
@@ -327,17 +265,44 @@ func (c *Client) GetIssueWithParentContext(issueID string) (*core.Issue, error) 
 }
 
 func (c *Client) UpdateIssueState(identifierOrID, stateID string) error {
-	// Resolve issue identifier to UUID if needed
-	issueID := identifierOrID
-	if identifiers.IsIssueIdentifier(identifierOrID) {
-		resolvedID, err := c.resolver.ResolveIssue(identifierOrID)
-		if err != nil {
-			return err
-		}
-		issueID = resolvedID
+	issueID, err := c.issueID(identifierOrID)
+	if err != nil {
+		return err
 	}
 
 	return c.Issues.UpdateIssueState(issueID, stateID)
+}
+
+// issueID returns the UUID of an issue, given its UUID or identifier
+func (c *Client) issueID(identifierOrID string) (string, error) {
+	if !identifiers.IsIssueIdentifier(identifierOrID) {
+		return identifierOrID, nil
+	}
+	return c.resolver.ResolveIssue(identifierOrID)
+}
+
+// teamID returns the UUID of a team, given its UUID, key or name
+func (c *Client) teamID(keyOrName string) (string, error) {
+	if identifiers.IsUUID(keyOrName) {
+		return keyOrName, nil
+	}
+	return c.resolver.ResolveTeam(keyOrName)
+}
+
+// personID returns the UUID of a person, given their UUID, name or email. An
+// agent is an error, but a UUID is not checked.
+func (c *Client) personID(nameOrEmail string) (string, error) {
+	if identifiers.IsUUID(nameOrEmail) {
+		return nameOrEmail, nil
+	}
+	user, err := c.resolver.ResolveUser(nameOrEmail)
+	if err != nil {
+		return "", err
+	}
+	if user.IsApplication {
+		return "", errAgentAsAssignee(nameOrEmail)
+	}
+	return user.ID, nil
 }
 
 // errAgentAsAssignee explains that agents are delegates, not assignees
@@ -351,42 +316,22 @@ func errAgentAsAssignee(name string) error {
 
 // AssignIssue sets the person who owns the issue. It never changes the delegate.
 func (c *Client) AssignIssue(identifierOrID, assigneeNameOrEmail string) error {
-	// Resolve issue identifier to UUID if needed
-	issueID := identifierOrID
-	if identifiers.IsIssueIdentifier(identifierOrID) {
-		resolvedID, err := c.resolver.ResolveIssue(identifierOrID)
-		if err != nil {
-			return err
-		}
-		issueID = resolvedID
-	}
-
-	// Resolve assignee name/email to UUID if needed
-	// Empty string is allowed for unassignment
-	if assigneeNameOrEmail == "" {
-		return c.Issues.AssignIssue(issueID, "")
-	}
-
-	if identifiers.IsUUID(assigneeNameOrEmail) {
-		return c.Issues.AssignIssue(issueID, assigneeNameOrEmail)
-	}
-
-	resolved, err := c.resolver.ResolveUser(assigneeNameOrEmail)
+	issueID, err := c.issueID(identifierOrID)
 	if err != nil {
 		return err
 	}
 
-	if resolved.IsApplication {
-		return errAgentAsAssignee(assigneeNameOrEmail)
+	if assigneeNameOrEmail == "" { // remove the owner
+		return c.Issues.AssignIssue(issueID, "")
 	}
-
-	return c.Issues.AssignIssue(issueID, resolved.ID)
+	personID, err := c.personID(assigneeNameOrEmail)
+	if err != nil {
+		return err
+	}
+	return c.Issues.AssignIssue(issueID, personID)
 }
 
 func (c *Client) ListAssignedIssues(limit int) ([]core.Issue, error) {
-	if limit <= 0 {
-		limit = 50 // default limit
-	}
 	return c.Issues.ListAssignedIssues(limit)
 }
 
@@ -421,49 +366,28 @@ func (c *Client) GetIssueWithRelations(identifier string) (*core.IssueWithRelati
 }
 
 func (c *Client) UpdateIssue(identifierOrID string, input core.UpdateIssueInput) (*core.Issue, error) {
-	// Resolve issue identifier to UUID if needed
-	issueID := identifierOrID
-	if identifiers.IsIssueIdentifier(identifierOrID) {
-		resolvedID, err := c.resolver.ResolveIssue(identifierOrID)
+	issueID, err := c.issueID(identifierOrID)
+	if err != nil {
+		return nil, err
+	}
+
+	for _, reference := range []struct {
+		value **string
+		find  func(string) (string, error)
+	}{
+		{&input.AssigneeID, c.personID},
+		{&input.ParentID, c.issueID},
+		{&input.TeamID, c.teamID},
+	} {
+		if *reference.value == nil || **reference.value == "" {
+			continue
+		}
+		id, err := reference.find(**reference.value)
 		if err != nil {
 			return nil, err
 		}
-		issueID = resolvedID
+		*reference.value = &id
 	}
-
-	// Resolve AssigneeID (name/email to UUID)
-	if input.AssigneeID != nil && *input.AssigneeID != "" && !identifiers.IsUUID(*input.AssigneeID) {
-		resolved, err := c.resolver.ResolveUser(*input.AssigneeID)
-		if err != nil {
-			return nil, err
-		}
-		if resolved.IsApplication {
-			return nil, errAgentAsAssignee(*input.AssigneeID)
-		}
-		input.AssigneeID = &resolved.ID
-	}
-
-	// Resolve ParentID (identifier to UUID)
-	if input.ParentID != nil && *input.ParentID != "" && identifiers.IsIssueIdentifier(*input.ParentID) {
-		resolvedID, err := c.resolver.ResolveIssue(*input.ParentID)
-		if err != nil {
-			return nil, err
-		}
-		input.ParentID = &resolvedID
-	}
-
-	// Resolve TeamID (name/key to UUID)
-	if input.TeamID != nil && *input.TeamID != "" && !identifiers.IsUUID(*input.TeamID) {
-		resolvedID, err := c.resolver.ResolveTeam(*input.TeamID)
-		if err != nil {
-			return nil, err
-		}
-		input.TeamID = &resolvedID
-	}
-
-	// Note: StateID resolution would require knowing the team ID
-	// We'll handle this separately in AssignIssue and UpdateIssueState methods
-
 	return c.Issues.UpdateIssue(issueID, input)
 }
 
@@ -473,14 +397,9 @@ func (c *Client) ListAllIssues(filter *core.IssueFilter) (*core.ListAllIssuesRes
 
 // Project operations
 func (c *Client) CreateProject(name, description, teamKeyOrName string) (*core.Project, error) {
-	// Resolve team name/key to UUID if needed
-	teamID := teamKeyOrName
-	if !identifiers.IsUUID(teamKeyOrName) {
-		resolvedID, err := c.resolver.ResolveTeam(teamKeyOrName)
-		if err != nil {
-			return nil, err
-		}
-		teamID = resolvedID
+	teamID, err := c.teamID(teamKeyOrName)
+	if err != nil {
+		return nil, err
 	}
 
 	return c.Projects.CreateProject(name, description, teamID)
@@ -491,23 +410,14 @@ func (c *Client) GetProject(projectID string) (*core.Project, error) {
 }
 
 func (c *Client) ListAllProjects(limit int) ([]core.Project, error) {
-	if limit <= 0 {
-		limit = 50 // default limit
-	}
 	return c.Projects.ListAllProjects(limit)
 }
 
 func (c *Client) ListByTeam(teamID string, limit int) ([]core.Project, error) {
-	if limit <= 0 {
-		limit = 50 // default limit
-	}
 	return c.Projects.ListByTeam(teamID, limit)
 }
 
 func (c *Client) ListUserProjects(userID string, limit int) ([]core.Project, error) {
-	if limit <= 0 {
-		limit = 50 // default limit
-	}
 	return c.Projects.ListUserProjects(userID, limit)
 }
 
@@ -539,38 +449,31 @@ func (c *Client) GetCycle(cycleID string) (*core.Cycle, error) {
 }
 
 func (c *Client) GetActiveCycle(teamKeyOrName string) (*core.Cycle, error) {
-	// Resolve team name/key to UUID if needed
-	teamID := teamKeyOrName
-	if !identifiers.IsUUID(teamKeyOrName) {
-		resolvedID, err := c.resolver.ResolveTeam(teamKeyOrName)
-		if err != nil {
-			return nil, err
-		}
-		teamID = resolvedID
+	teamID, err := c.teamID(teamKeyOrName)
+	if err != nil {
+		return nil, err
 	}
 	return c.Cycles.GetActiveCycle(teamID)
 }
 
 func (c *Client) ListCycles(filter *core.CycleFilter) (*core.CycleSearchResult, error) {
-	// Resolve team name/key to UUID if needed
-	if filter != nil && filter.TeamID != "" && !identifiers.IsUUID(filter.TeamID) {
-		resolvedID, err := c.resolver.ResolveTeam(filter.TeamID)
+	if filter != nil && filter.TeamID != "" {
+		teamID, err := c.teamID(filter.TeamID)
 		if err != nil {
 			return nil, err
 		}
-		filter.TeamID = resolvedID
+		filter.TeamID = teamID
 	}
 	return c.Cycles.ListCycles(filter)
 }
 
 func (c *Client) CreateCycle(input *core.CreateCycleInput) (*core.Cycle, error) {
-	// Resolve team name/key to UUID if needed
-	if input != nil && input.TeamID != "" && !identifiers.IsUUID(input.TeamID) {
-		resolvedID, err := c.resolver.ResolveTeam(input.TeamID)
+	if input != nil && input.TeamID != "" {
+		teamID, err := c.teamID(input.TeamID)
 		if err != nil {
 			return nil, err
 		}
-		input.TeamID = resolvedID
+		input.TeamID = teamID
 	}
 	return c.Cycles.CreateCycle(input)
 }
@@ -610,14 +513,9 @@ func (c *Client) GetTeams() ([]core.Team, error) {
 }
 
 func (c *Client) GetTeam(keyOrName string) (*core.Team, error) {
-	// Resolve team key/name to UUID if needed
-	teamID := keyOrName
-	if !identifiers.IsUUID(keyOrName) {
-		resolvedID, err := c.resolver.ResolveTeam(keyOrName)
-		if err != nil {
-			return nil, err
-		}
-		teamID = resolvedID
+	teamID, err := c.teamID(keyOrName)
+	if err != nil {
+		return nil, err
 	}
 	return c.Teams.GetTeam(teamID)
 }
@@ -669,30 +567,13 @@ func (c *Client) ListUsersWithPagination(filter *core.UserFilter) (*core.ListUse
 	return c.Teams.ListUsersWithPagination(filter)
 }
 
+// GetUser finds a user by UUID, email or name
 func (c *Client) GetUser(idOrEmail string) (*core.User, error) {
-	// First try to resolve as email or name
-	var userIDStr string
-	resolved, err := c.resolver.ResolveUser(idOrEmail)
-	if err != nil {
-		// If resolution fails, assume it's already a UUID
-		userIDStr = idOrEmail
-	} else {
-		userIDStr = resolved.ID
-	}
-
-	// Get user by listing with no filters and finding the matching ID
-	users, err := c.ListUsers(&core.UserFilter{First: 250})
+	user, err := c.resolver.ResolveUser(idOrEmail)
 	if err != nil {
 		return nil, err
 	}
-
-	for _, user := range users {
-		if user.ID == userIDStr || user.Email == idOrEmail {
-			return &user, nil
-		}
-	}
-
-	return nil, fmt.Errorf("user not found: %s", idOrEmail)
+	return c.Teams.GetUser(user.ID)
 }
 
 // Resolver operations (expose resolver functionality)

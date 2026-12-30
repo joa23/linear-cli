@@ -1,31 +1,34 @@
 package comments
 
 import (
+	"errors"
+	"fmt"
+
 	"github.com/joa23/linear-cli/pkg/linear/core"
 	"github.com/joa23/linear-cli/pkg/linear/guidance"
+	"github.com/joa23/linear-cli/pkg/linear/identifiers"
 	"github.com/joa23/linear-cli/pkg/linear/validation"
-	"fmt"
 )
 
-// CommentClient handles all comment and reaction operations for the Linear API.
-// It uses the shared BaseClient for HTTP communication and focuses on
-// collaboration features like comments, replies, and reactions.
+// Client reads and writes comments and reactions
 type Client struct {
 	base *core.BaseClient
 }
 
-// NewCommentClient creates a new comment client with the provided base client
+// NewClient creates a comment client that sends its requests through base
 func NewClient(base *core.BaseClient) *Client {
 	return &Client{base: base}
 }
 
-// CreateComment creates a new comment on an issue
-// Why: Comments are essential for collaboration on issues. This method
-// enables users to add context, updates, and discussions to issues.
+const commentFields = `
+	id body createdAt updatedAt
+	user { id name email }
+	parent { id }
+	issue { id identifier title }
+`
+
+// CreateComment adds a comment to an issue
 func (cc *Client) CreateComment(issueID, body string) (*core.Comment, error) {
-	// Validate required inputs
-	// Why: Both issue ID and comment body are required. Empty comments
-	// provide no value and would be rejected by the API.
 	if issueID == "" {
 		return nil, guidance.ValidationErrorWithExample("issueID", "cannot be empty",
 			`// Get issue first, then add comment
@@ -36,151 +39,23 @@ linear_create_comment(issue.id, "This is my comment")`)
 		return nil, guidance.ValidationErrorWithExample("body", "cannot be empty",
 			`linear_create_comment(issueId, "Progress update: Completed authentication module")`)
 	}
-	
-	const mutation = `
-		mutation CreateComment($issueId: String!, $body: String!) {
-			commentCreate(
-				input: {
-					issueId: $issueId
-					body: $body
-				}
-			) {
-				success
-				comment {
-					id
-					body
-					createdAt
-					updatedAt
-					user {
-						id
-						name
-						email
-					}
-					issue {
-						id
-						identifier
-					}
-				}
-			}
-		}
-	`
-	
-	variables := map[string]interface{}{
-		"issueId": issueID,
-		"body":    body,
-	}
-	
-	var response struct {
-		CommentCreate struct {
-			Success bool    `json:"success"`
-			Comment core.Comment `json:"comment"`
-		} `json:"commentCreate"`
-	}
-	
-	err := cc.base.ExecuteRequest(mutation, variables, &response)
-	if err != nil {
-		return nil, guidance.EnhanceGenericError("create comment", err)
-	}
-	
-	if !response.CommentCreate.Success {
+
+	comment, err := cc.create(map[string]interface{}{"issueId": issueID, "body": body})
+	if errors.Is(err, errNotSuccessful) {
 		return nil, guidance.OperationFailedError("Create comment", "comment", []string{
 			"Verify the issue ID exists using linear_get_issue",
 			"Check if you have permission to comment on this issue",
 			"Ensure the issue is not locked or archived",
 		})
 	}
-	
-	return &response.CommentCreate.Comment, nil
-}
-
-// GetIssueComments retrieves all comments for an issue
-func (cc *Client) GetIssueComments(issueID string) ([]core.Comment, error) {
-	if issueID == "" {
-		return nil, &core.ValidationError{Field: "issueID", Message: "issueID cannot be empty"}
-	}
-
-	const query = `
-		query GetIssueComments($issueId: String!) {
-			issue(id: $issueId) {
-				comments {
-					nodes {
-						id
-						body
-						createdAt
-						updatedAt
-						user {
-							id
-							name
-							email
-						}
-						parent {
-							id
-						}
-					}
-				}
-			}
-		}
-	`
-
-	variables := map[string]interface{}{
-		"issueId": issueID,
-	}
-
-	var response struct {
-		Issue struct {
-			Comments struct {
-				Nodes []struct {
-					ID        string `json:"id"`
-					Body      string `json:"body"`
-					CreatedAt string `json:"createdAt"`
-					UpdatedAt string `json:"updatedAt"`
-					User      struct {
-						ID    string `json:"id"`
-						Name  string `json:"name"`
-						Email string `json:"email"`
-					} `json:"user"`
-					Parent *struct {
-						ID string `json:"id"`
-					} `json:"parent"`
-				} `json:"nodes"`
-			} `json:"comments"`
-		} `json:"issue"`
-	}
-
-	err := cc.base.ExecuteRequest(query, variables, &response)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get issue comments: %w", err)
+		return nil, guidance.EnhanceGenericError("create comment", err)
 	}
-
-	// Convert to Comment slice
-	comments := make([]core.Comment, len(response.Issue.Comments.Nodes))
-	for i, node := range response.Issue.Comments.Nodes {
-		comments[i] = core.Comment{
-			ID:        node.ID,
-			Body:      node.Body,
-			CreatedAt: node.CreatedAt,
-			UpdatedAt: node.UpdatedAt,
-			User: core.User{
-				ID:    node.User.ID,
-				Name:  node.User.Name,
-				Email: node.User.Email,
-			},
-		}
-		if node.Parent != nil {
-			comments[i].Parent = &core.CommentParent{ID: node.Parent.ID}
-		}
-	}
-
-	return comments, nil
+	return comment, nil
 }
 
-// CreateCommentReply creates a reply to an existing comment
-// Why: Threaded discussions allow for more organized conversations.
-// This method enables users to reply directly to specific comments.
+// CreateCommentReply answers a comment. The reply joins that comment's thread.
 func (cc *Client) CreateCommentReply(issueID, parentID, body string) (*core.Comment, error) {
-	// Validate all required inputs
-	// Why: All three parameters are needed to properly create a reply.
-	// The issueID ensures the reply is associated with the correct issue.
 	if issueID == "" {
 		return nil, &core.ValidationError{Field: "issueID", Message: "issueID cannot be empty"}
 	}
@@ -190,219 +65,110 @@ func (cc *Client) CreateCommentReply(issueID, parentID, body string) (*core.Comm
 	if body == "" {
 		return nil, &core.ValidationError{Field: "body", Message: "body cannot be empty"}
 	}
-	
-	const mutation = `
-		mutation CreateCommentReply($issueId: String!, $parentId: String!, $body: String!) {
-			commentCreate(
-				input: {
-					issueId: $issueId
-					parentId: $parentId
-					body: $body
-				}
-			) {
-				success
-				comment {
-					id
-					body
-					createdAt
-					updatedAt
-					user {
-						id
-						name
-						email
-					}
-					parent {
-						id
-					}
-					issue {
-						id
-						identifier
-					}
-				}
-			}
-		}
-	`
-	
-	variables := map[string]interface{}{
-		"issueId":  issueID,
-		"parentId": parentID,
-		"body":     body,
-	}
-	
-	var response struct {
-		CommentCreate struct {
-			Success bool    `json:"success"`
-			Comment core.Comment `json:"comment"`
-		} `json:"commentCreate"`
-	}
-	
-	err := cc.base.ExecuteRequest(mutation, variables, &response)
+
+	comment, err := cc.create(map[string]interface{}{"issueId": issueID, "parentId": parentID, "body": body})
 	if err != nil {
 		return nil, fmt.Errorf("failed to create comment reply: %w", err)
 	}
-	
-	if !response.CommentCreate.Success {
-		return nil, fmt.Errorf("comment reply creation was not successful")
+	return comment, nil
+}
+
+// errNotSuccessful means that Linear answered, but did not make the change
+var errNotSuccessful = errors.New("the change was not successful")
+
+// create sends a CommentCreateInput
+func (cc *Client) create(input map[string]interface{}) (*core.Comment, error) {
+	const mutation = `
+		mutation CreateComment($input: CommentCreateInput!) {
+			commentCreate(input: $input) { success comment {` + commentFields + `} }
+		}
+	`
+	var response struct {
+		CommentCreate struct {
+			Success bool         `json:"success"`
+			Comment core.Comment `json:"comment"`
+		} `json:"commentCreate"`
 	}
-	
+	if err := cc.base.ExecuteRequest(mutation, map[string]interface{}{"input": input}, &response); err != nil {
+		return nil, err
+	}
+	if !response.CommentCreate.Success {
+		return nil, errNotSuccessful
+	}
 	return &response.CommentCreate.Comment, nil
 }
 
-// GetCommentWithReplies retrieves a comment and all its replies
-// Why: Understanding the full context of a discussion requires seeing
-// all replies. This method provides the complete comment thread.
-func (cc *Client) GetCommentWithReplies(commentID string) (*core.CommentWithReplies, error) {
-	// Validate input
-	// Why: Comment ID is required to identify which comment thread to retrieve.
-	if commentID == "" {
-		return nil, &core.ValidationError{Field: "commentID", Message: "commentID cannot be empty"}
+// GetIssueComments reads all comments of an issue
+func (cc *Client) GetIssueComments(issueID string) ([]core.Comment, error) {
+	if issueID == "" {
+		return nil, &core.ValidationError{Field: "issueID", Message: "issueID cannot be empty"}
 	}
-	
 	const query = `
-		query GetCommentWithReplies($id: String!) {
-			comment(id: $id) {
-				id
-				body
-				createdAt
-				updatedAt
-				user {
-					id
-					name
-					email
-				}
-				issue {
-					id
-					identifier
-					title
-				}
-				parent {
-					id
-				}
-				children {
-					nodes {
-						id
-						body
-						createdAt
-						updatedAt
-						user {
-							id
-							name
-							email
-						}
-					}
+		query GetIssueComments($issueId: String!, $after: String) {
+			issue(id: $issueId) {
+				comments(first: 100, after: $after) {
+					nodes {` + commentFields + `}
+					pageInfo { hasNextPage endCursor }
 				}
 			}
 		}
 	`
-	
-	variables := map[string]interface{}{
-		"id": commentID,
+	variables := map[string]interface{}{"issueId": issueID}
+	comments := []core.Comment{}
+	for {
+		var response struct {
+			Issue struct {
+				Comments struct {
+					Nodes    []core.Comment `json:"nodes"`
+					PageInfo struct {
+						HasNextPage bool   `json:"hasNextPage"`
+						EndCursor   string `json:"endCursor"`
+					} `json:"pageInfo"`
+				} `json:"comments"`
+			} `json:"issue"`
+		}
+		if err := cc.base.ExecuteRequest(query, variables, &response); err != nil {
+			return nil, fmt.Errorf("failed to get issue comments: %w", err)
+		}
+		page := response.Issue.Comments
+		comments = append(comments, page.Nodes...)
+		if !page.PageInfo.HasNextPage {
+			return comments, nil
+		}
+		variables["after"] = page.PageInfo.EndCursor
 	}
-	
+}
+
+// GetCommentWithReplies reads a comment and its replies
+func (cc *Client) GetCommentWithReplies(commentID string) (*core.CommentWithReplies, error) {
+	if commentID == "" {
+		return nil, &core.ValidationError{Field: "commentID", Message: "commentID cannot be empty"}
+	}
+	const query = `
+		query GetCommentWithReplies($id: String!) {
+			comment(id: $id) {` + commentFields + ` children { nodes {` + commentFields + `} } }
+		}
+	`
 	var response struct {
 		Comment struct {
-			ID        string `json:"id"`
-			Body      string `json:"body"`
-			CreatedAt string `json:"createdAt"`
-			UpdatedAt string `json:"updatedAt"`
-			User      struct {
-				ID    string `json:"id"`
-				Name  string `json:"name"`
-				Email string `json:"email"`
-			} `json:"user"`
-			Issue struct {
-				ID         string `json:"id"`
-				Identifier string `json:"identifier"`
-				Title      string `json:"title"`
-			} `json:"issue"`
-			Parent *struct {
-				ID string `json:"id"`
-			} `json:"parent"`
+			core.Comment
 			Children struct {
-				Nodes []struct {
-					ID        string `json:"id"`
-					Body      string `json:"body"`
-					CreatedAt string `json:"createdAt"`
-					UpdatedAt string `json:"updatedAt"`
-					User      struct {
-						ID    string `json:"id"`
-						Name  string `json:"name"`
-						Email string `json:"email"`
-					} `json:"user"`
-				} `json:"nodes"`
+				Nodes []core.Comment `json:"nodes"`
 			} `json:"children"`
 		} `json:"comment"`
 	}
-	
-	err := cc.base.ExecuteRequest(query, variables, &response)
-	if err != nil {
+	if err := cc.base.ExecuteRequest(query, map[string]interface{}{"id": commentID}, &response); err != nil {
 		return nil, fmt.Errorf("failed to get comment with replies: %w", err)
 	}
-
-	// Check if comment was found
 	if response.Comment.ID == "" {
-		return nil, &core.NotFoundError{
-			ResourceType: "comment",
-			ResourceID:   commentID,
-		}
+		return nil, &core.NotFoundError{ResourceType: "comment", ResourceID: commentID}
 	}
-
-	// Build the result structure
-	// Why: We transform the GraphQL response into our domain model
-	// for easier consumption by callers.
-	result := &core.CommentWithReplies{
-		Comment: core.Comment{
-			ID:        response.Comment.ID,
-			Body:      response.Comment.Body,
-			CreatedAt: response.Comment.CreatedAt,
-			UpdatedAt: response.Comment.UpdatedAt,
-			User: core.User{
-				ID:    response.Comment.User.ID,
-				Name:  response.Comment.User.Name,
-				Email: response.Comment.User.Email,
-			},
-			Issue: core.CommentIssue{
-				ID:         response.Comment.Issue.ID,
-				Identifier: response.Comment.Issue.Identifier,
-				Title:      response.Comment.Issue.Title,
-			},
-		},
-		Replies: make([]core.Comment, len(response.Comment.Children.Nodes)),
-	}
-	
-	// Map replies
-	// Why: Convert the nested reply structure into our Comment model
-	// for consistent representation across the API.
-	for i, reply := range response.Comment.Children.Nodes {
-		result.Replies[i] = core.Comment{
-			ID:        reply.ID,
-			Body:      reply.Body,
-			CreatedAt: reply.CreatedAt,
-			UpdatedAt: reply.UpdatedAt,
-			User: core.User{
-				ID:    reply.User.ID,
-				Name:  reply.User.Name,
-				Email: reply.User.Email,
-			},
-			Parent: &core.CommentParent{ID: commentID},
-			Issue: core.CommentIssue{
-				ID:         response.Comment.Issue.ID,
-				Identifier: response.Comment.Issue.Identifier,
-				Title:      response.Comment.Issue.Title,
-			},
-		}
-	}
-	
-	return result, nil
+	return &core.CommentWithReplies{Comment: response.Comment.Comment, Replies: response.Comment.Children.Nodes}, nil
 }
 
-// AddReaction adds an emoji reaction to an issue or comment
-// Why: Reactions provide quick, non-verbal feedback on issues and comments.
-// They're useful for acknowledging, agreeing, or expressing sentiment.
+// AddReaction adds an emoji to an issue or a comment. The target is an issue
+// identifier (CEN-123), or the UUID of an issue or a comment.
 func (cc *Client) AddReaction(targetID, emoji string) error {
-	// Validate inputs
-	// Why: Both the target (issue/comment) and emoji are required.
-	// Empty values would cause the mutation to fail.
 	if targetID == "" {
 		return &core.ValidationError{Field: "targetID", Message: "targetID cannot be empty"}
 	}
@@ -412,55 +178,37 @@ func (cc *Client) AddReaction(targetID, emoji string) error {
 	if !validation.IsValidEmoji(emoji) {
 		return &core.ValidationError{Field: "emoji", Value: emoji, Reason: "must be a single valid emoji"}
 	}
-	
+
+	if identifiers.IsIssueIdentifier(targetID) {
+		return cc.react("issueId", targetID, emoji)
+	}
+	// A UUID does not say what it belongs to. Linear refuses the wrong kind
+	// without adding anything, so try a comment first and then an issue.
+	err := cc.react("commentId", targetID, emoji)
+	var graphQLErr *core.GraphQLError
+	if errors.As(err, &graphQLErr) {
+		return cc.react("issueId", targetID, emoji)
+	}
+	return err
+}
+
+func (cc *Client) react(targetField, targetID, emoji string) error {
 	const mutation = `
-		mutation AddReaction($id: String!, $emoji: String!) {
-			reactionCreate(
-				input: {
-					id: $id
-					emoji: $emoji
-				}
-			) {
-				success
-				reaction {
-					id
-					emoji
-					user {
-						id
-						name
-					}
-				}
-			}
+		mutation AddReaction($input: ReactionCreateInput!) {
+			reactionCreate(input: $input) { success }
 		}
 	`
-	
-	variables := map[string]interface{}{
-		"id":    targetID,
-		"emoji": emoji,
-	}
-	
 	var response struct {
 		ReactionCreate struct {
 			Success bool `json:"success"`
-			Reaction struct {
-				ID    string `json:"id"`
-				Emoji string `json:"emoji"`
-				User  struct {
-					ID   string `json:"id"`
-					Name string `json:"name"`
-				} `json:"user"`
-			} `json:"reaction"`
 		} `json:"reactionCreate"`
 	}
-	
-	err := cc.base.ExecuteRequest(mutation, variables, &response)
-	if err != nil {
+	input := map[string]interface{}{targetField: targetID, "emoji": emoji}
+	if err := cc.base.ExecuteRequest(mutation, map[string]interface{}{"input": input}, &response); err != nil {
 		return fmt.Errorf("failed to add reaction: %w", err)
 	}
-	
 	if !response.ReactionCreate.Success {
 		return fmt.Errorf("reaction creation was not successful")
 	}
-	
 	return nil
 }

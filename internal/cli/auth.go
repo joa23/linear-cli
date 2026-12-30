@@ -182,7 +182,7 @@ func authorize(app config.LinearConfig, authMode string) (*token.TokenData, erro
 	fmt.Printf("If browser doesn't open, visit: %s\n", authURL)
 	openBrowser(authURL)
 
-	response, err := handler.HandleCallbackWithFullResponse(port, state)
+	response, err := handler.HandleCallback(port, state)
 	if err != nil {
 		if strings.Contains(err.Error(), "address already in use") {
 			return nil, fmt.Errorf("port %s is already in use.\n\nTo fix this:\n  1. Find the process using port %s: lsof -i :%s\n  2. Kill it, or wait and try again\n  3. Or change the port in ~/.config/linear/config.yaml", port, port, port)

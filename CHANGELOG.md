@@ -46,6 +46,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `issues comments` cut each comment at 200 characters. It shows the full text, oldest first. The documented `--last` flag now exists.
 - `issues comment` and `issues reply` said they read stdin without a flag, but they did not. Use `--body -`.
 - Shortened titles could cut an umlaut or emoji in half.
+- `issues react` always failed. It works now for issues and comments.
+- `issues comments` stopped at 50 comments. It reads all of them.
+- `--cycle current` is documented but did not exist. A cycle such as "2026 planning" was read as cycle number 2026, and an exact cycle name lost to longer names.
+- Projects and cycles are found by name in the whole team, not only among the first 100.
+- `issues list --output json` left out the estimate and the due date.
+- Go library: `BatchUpdateIssues` and sorting in `ListAllIssues` always failed. `ListAllIssues` ignored date and excluded-label filters when they stood alone. `GetUser` found only the first 250 users. An empty ID in `UpdateIssueInput` clears the field.
 
 ## [1.11.0] - 2026-09-13
 

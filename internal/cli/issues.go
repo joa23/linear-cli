@@ -573,15 +573,6 @@ func newIssuesReactCmd() *cobra.Command {
 				return err
 			}
 
-			// If targetID looks like an issue identifier (e.g., CEN-123), resolve it first
-			if len(targetID) > 0 && targetID[0] >= 'A' && targetID[0] <= 'Z' {
-				resolvedID, err := deps.Issues.GetIssueID(targetID)
-				if err != nil {
-					return fmt.Errorf("failed to resolve issue: %w", err)
-				}
-				targetID = resolvedID
-			}
-
 			err = deps.Issues.AddReaction(targetID, emoji)
 			if err != nil {
 				return fmt.Errorf("failed to add reaction: %w", err)
