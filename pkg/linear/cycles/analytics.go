@@ -47,15 +47,15 @@ type CycleAnalysis struct {
 	// Statistical measures
 	StdDevVelocity float64
 	MedianVelocity float64
-	P80Velocity    float64 // 80th percentile (conservative)
-	P20Velocity    float64 // 20th percentile (optimistic)
+	P80Velocity    float64 // 80th percentile: 4 of 5 cycles stayed at or below this
+	P20Velocity    float64 // 20th percentile: 4 of 5 cycles reached at least this
 }
 
 // CapacityRecommendation represents suggested cycle scope based on historical data
 type CapacityRecommendation struct {
-	ConservativeScope  int     // P80 velocity
+	ConservativeScope  int     // Points that 4 of 5 cycles reached (P20)
 	TargetScope        int     // Median velocity
-	OptimisticScope    int     // P20 velocity
+	OptimisticScope    int     // Points that 1 of 5 cycles reached (P80)
 	ConservativeIssues int     // Based on avg points/issue
 	TargetIssues       int
 	OptimisticIssues   int
@@ -236,9 +236,9 @@ func AnalyzeMultipleCycles(cycles []*core.Cycle, userIssues map[string][]core.Is
 // GenerateCapacityRecommendation creates scope recommendations based on analysis
 func GenerateCapacityRecommendation(analysis *CycleAnalysis, isPerUser bool) *CapacityRecommendation {
 	rec := &CapacityRecommendation{
-		ConservativeScope: int(analysis.P80Velocity),
+		ConservativeScope: int(analysis.P20Velocity),
 		TargetScope:       int(analysis.MedianVelocity),
-		OptimisticScope:   int(analysis.P20Velocity),
+		OptimisticScope:   int(analysis.P80Velocity),
 	}
 
 	// Calculate recommended issue counts based on average points per issue

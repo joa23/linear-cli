@@ -29,6 +29,7 @@ type DocumentServiceInterface interface {
 // DocumentListParams holds CLI-level parameters for listing documents.
 // Project, Issue, and Team are human identifiers (name, key, TEC-123) and are resolved here.
 type DocumentListParams struct {
+	After           string // Position from the page before
 	Project         string
 	Issue           string
 	Team            string
@@ -88,6 +89,7 @@ func (s *DocumentService) List(params *DocumentListParams) (string, error) {
 		IssueID:         issueID,
 		TeamID:          teamID,
 		Query:           params.Query,
+		After:           params.After,
 		IncludeArchived: params.IncludeArchived,
 	}
 

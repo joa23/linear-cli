@@ -187,7 +187,7 @@ linear deps --team CEN
 # Find issues with circular dependencies
 linear search --has-circular-deps --team CEN
 
-# Find deep dependency chains
+# Leave out issues that hold up a long chain of other issues
 linear search --max-depth 5 --team CEN
 ```
 
@@ -421,9 +421,9 @@ linear i list --creator me --team CEN
 - `--blocked-by <ID>` - Issues blocked by this
 - `--blocks <ID>` - Issues that block this
 - `--has-blockers` - Any blockers
-- `--has-dependencies` - Any dependencies
+- `--has-dependencies` - Same as `--has-blockers`; finished issues do not count
 - `--has-circular-deps` - Circular dependency chains
-- `--max-depth <n>` - Max dependency depth
+- `--max-depth <n>` - Leave out issues that start a chain of more than n blocked issues
 - `-n, --limit <n>` - Results limit
 - `-f, --format <type>` - minimal, compact, full
 

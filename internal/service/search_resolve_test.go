@@ -108,12 +108,12 @@ func (m *mockSearchClient) ProjectClient() *projects.Client   { return nil }
 func (m *mockSearchClient) TeamClient() *teams.Client         { return nil }
 func (m *mockSearchClient) WorkflowClient() *workflows.Client { return m.workflowClient }
 
-// --- IssueService.SearchWithOutput tests ---
+// --- IssueService.Search tests ---
 
-func TestIssueService_SearchWithOutput_StateRequiresTeam(t *testing.T) {
+func TestIssueService_Search_StateRequiresTeam(t *testing.T) {
 	svc := NewIssueService(&mockIssueClient{}, format.New())
 
-	_, err := svc.SearchWithOutput(&SearchFilters{
+	_, err := svc.Search(&SearchFilters{
 		StateIDs: []string{"In Progress"},
 	}, format.VerbosityCompact, format.OutputText)
 
@@ -126,10 +126,10 @@ func TestIssueService_SearchWithOutput_StateRequiresTeam(t *testing.T) {
 	}
 }
 
-func TestIssueService_SearchWithOutput_LabelsRequiresTeam(t *testing.T) {
+func TestIssueService_Search_LabelsRequiresTeam(t *testing.T) {
 	svc := NewIssueService(&mockIssueClient{}, format.New())
 
-	_, err := svc.SearchWithOutput(&SearchFilters{
+	_, err := svc.Search(&SearchFilters{
 		LabelIDs: []string{"bug"},
 	}, format.VerbosityCompact, format.OutputText)
 
@@ -142,7 +142,7 @@ func TestIssueService_SearchWithOutput_LabelsRequiresTeam(t *testing.T) {
 	}
 }
 
-func TestIssueService_SearchWithOutput_LabelResolutionSuccess(t *testing.T) {
+func TestIssueService_Search_LabelResolutionSuccess(t *testing.T) {
 	mock := &mockIssueClient{
 		resolveTeamResult:  "team-uuid-123",
 		resolveLabelResult: "label-uuid-456",
@@ -152,7 +152,7 @@ func TestIssueService_SearchWithOutput_LabelResolutionSuccess(t *testing.T) {
 	}
 	svc := NewIssueService(mock, format.New())
 
-	_, err := svc.SearchWithOutput(&SearchFilters{
+	_, err := svc.Search(&SearchFilters{
 		TeamID:   "CEN",
 		LabelIDs: []string{"bug"},
 	}, format.VerbosityCompact, format.OutputText)
@@ -162,14 +162,14 @@ func TestIssueService_SearchWithOutput_LabelResolutionSuccess(t *testing.T) {
 	}
 }
 
-func TestIssueService_SearchWithOutput_LabelResolutionError(t *testing.T) {
+func TestIssueService_Search_LabelResolutionError(t *testing.T) {
 	mock := &mockIssueClient{
 		resolveTeamResult: "team-uuid-123",
 		resolveLabelErr:   fmt.Errorf("label 'nonexistent' not found"),
 	}
 	svc := NewIssueService(mock, format.New())
 
-	_, err := svc.SearchWithOutput(&SearchFilters{
+	_, err := svc.Search(&SearchFilters{
 		TeamID:   "CEN",
 		LabelIDs: []string{"nonexistent"},
 	}, format.VerbosityCompact, format.OutputText)
@@ -179,7 +179,7 @@ func TestIssueService_SearchWithOutput_LabelResolutionError(t *testing.T) {
 	}
 }
 
-func TestIssueService_SearchWithOutput_ProjectResolutionSuccess(t *testing.T) {
+func TestIssueService_Search_ProjectResolutionSuccess(t *testing.T) {
 	mock := &mockIssueClient{
 		resolveTeamResult:    "team-uuid-123",
 		resolveProjectResult: "project-uuid-789",
@@ -189,7 +189,7 @@ func TestIssueService_SearchWithOutput_ProjectResolutionSuccess(t *testing.T) {
 	}
 	svc := NewIssueService(mock, format.New())
 
-	_, err := svc.SearchWithOutput(&SearchFilters{
+	_, err := svc.Search(&SearchFilters{
 		TeamID:    "CEN",
 		ProjectID: "My Project",
 	}, format.VerbosityCompact, format.OutputText)
@@ -199,14 +199,14 @@ func TestIssueService_SearchWithOutput_ProjectResolutionSuccess(t *testing.T) {
 	}
 }
 
-func TestIssueService_SearchWithOutput_ProjectResolutionError(t *testing.T) {
+func TestIssueService_Search_ProjectResolutionError(t *testing.T) {
 	mock := &mockIssueClient{
 		resolveTeamResult: "team-uuid-123",
 		resolveProjectErr: fmt.Errorf("project 'nonexistent' not found"),
 	}
 	svc := NewIssueService(mock, format.New())
 
-	_, err := svc.SearchWithOutput(&SearchFilters{
+	_, err := svc.Search(&SearchFilters{
 		TeamID:    "CEN",
 		ProjectID: "nonexistent",
 	}, format.VerbosityCompact, format.OutputText)
@@ -216,7 +216,7 @@ func TestIssueService_SearchWithOutput_ProjectResolutionError(t *testing.T) {
 	}
 }
 
-func TestIssueService_SearchWithOutput_ProjectWithoutTeam(t *testing.T) {
+func TestIssueService_Search_ProjectWithoutTeam(t *testing.T) {
 	mock := &mockIssueClient{
 		resolveProjectResult: "project-uuid-789",
 		searchResult: &core.IssueSearchResult{
@@ -226,7 +226,7 @@ func TestIssueService_SearchWithOutput_ProjectWithoutTeam(t *testing.T) {
 	svc := NewIssueService(mock, format.New())
 
 	// Project resolution should work even without team (searches all workspace projects)
-	_, err := svc.SearchWithOutput(&SearchFilters{
+	_, err := svc.Search(&SearchFilters{
 		ProjectID: "My Project",
 	}, format.VerbosityCompact, format.OutputText)
 

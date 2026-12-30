@@ -22,24 +22,8 @@ func NewTeamService(client *linear.Client, formatter *format.Formatter) *TeamSer
 	}
 }
 
-// Get retrieves a single team by ID or key (legacy method)
-func (s *TeamService) Get(identifier string) (string, error) {
-	// Try to resolve the identifier first
-	teamID, err := s.client.ResolveTeamIdentifier(identifier)
-	if err != nil {
-		return "", fmt.Errorf("failed to resolve team '%s': %w", identifier, err)
-	}
-
-	team, err := s.client.Teams.GetTeam(teamID)
-	if err != nil {
-		return "", fmt.Errorf("failed to get team: %w", err)
-	}
-
-	return s.formatter.Team(team), nil
-}
-
-// GetWithOutput retrieves a single team with new renderer architecture
-func (s *TeamService) GetWithOutput(identifier string, verbosity format.Verbosity, outputType format.OutputType) (string, error) {
+// Get retrieves a single team
+func (s *TeamService) Get(identifier string, verbosity format.Verbosity, outputType format.OutputType) (string, error) {
 	// Try to resolve the identifier first
 	teamID, err := s.client.ResolveTeamIdentifier(identifier)
 	if err != nil {
@@ -54,8 +38,8 @@ func (s *TeamService) GetWithOutput(identifier string, verbosity format.Verbosit
 	return s.formatter.RenderTeam(team, verbosity, outputType), nil
 }
 
-// ListAllWithOutput lists all teams with new renderer architecture
-func (s *TeamService) ListAllWithOutput(verbosity format.Verbosity, outputType format.OutputType) (string, error) {
+// ListAll lists all teams
+func (s *TeamService) ListAll(verbosity format.Verbosity, outputType format.OutputType) (string, error) {
 	teams, err := s.client.GetTeams()
 	if err != nil {
 		return "", fmt.Errorf("failed to list teams: %w", err)
@@ -64,8 +48,8 @@ func (s *TeamService) ListAllWithOutput(verbosity format.Verbosity, outputType f
 	return s.formatter.RenderTeamList(teams, verbosity, outputType), nil
 }
 
-// GetLabelsWithOutput returns labels for a team with new renderer architecture
-func (s *TeamService) GetLabelsWithOutput(identifier string, verbosity format.Verbosity, outputType format.OutputType) (string, error) {
+// GetLabels returns labels for a team
+func (s *TeamService) GetLabels(identifier string, verbosity format.Verbosity, outputType format.OutputType) (string, error) {
 	// Resolve team identifier
 	teamID, err := s.client.ResolveTeamIdentifier(identifier)
 	if err != nil {
@@ -77,16 +61,11 @@ func (s *TeamService) GetLabelsWithOutput(identifier string, verbosity format.Ve
 		return "", fmt.Errorf("failed to list labels: %w", err)
 	}
 
+	if outputType.IsJSON() {
+		return listAsJSON(labels)
+	}
 	if len(labels) == 0 {
 		return "No labels found.", nil
-	}
-
-	if outputType.IsJSON() {
-		data, err := json.MarshalIndent(labels, "", "  ")
-		if err != nil {
-			return "", fmt.Errorf("failed to marshal labels: %w", err)
-		}
-		return string(data), nil
 	}
 
 	// Format labels as simple list
@@ -101,8 +80,8 @@ func (s *TeamService) GetLabelsWithOutput(identifier string, verbosity format.Ve
 	return output, nil
 }
 
-// GetWorkflowStatesWithOutput returns workflow states with new renderer architecture
-func (s *TeamService) GetWorkflowStatesWithOutput(identifier string, verbosity format.Verbosity, outputType format.OutputType) (string, error) {
+// GetWorkflowStates returns workflow states
+func (s *TeamService) GetWorkflowStates(identifier string, verbosity format.Verbosity, outputType format.OutputType) (string, error) {
 	// Resolve team identifier
 	teamID, err := s.client.ResolveTeamIdentifier(identifier)
 	if err != nil {
@@ -114,16 +93,11 @@ func (s *TeamService) GetWorkflowStatesWithOutput(identifier string, verbosity f
 		return "", fmt.Errorf("failed to list workflow states: %w", err)
 	}
 
+	if outputType.IsJSON() {
+		return listAsJSON(states)
+	}
 	if len(states) == 0 {
 		return "No workflow states found.", nil
-	}
-
-	if outputType.IsJSON() {
-		data, err := json.MarshalIndent(states, "", "  ")
-		if err != nil {
-			return "", fmt.Errorf("failed to marshal states: %w", err)
-		}
-		return string(data), nil
 	}
 
 	// Format states
@@ -133,4 +107,16 @@ func (s *TeamService) GetWorkflowStatesWithOutput(identifier string, verbosity f
 	}
 
 	return output, nil
+}
+
+// listAsJSON returns a list as JSON; an empty one is [], never null
+func listAsJSON[T any](items []T) (string, error) {
+	if items == nil {
+		items = []T{}
+	}
+	data, err := json.MarshalIndent(items, "", "  ")
+	if err != nil {
+		return "", fmt.Errorf("failed to marshal JSON: %w", err)
+	}
+	return string(data), nil
 }

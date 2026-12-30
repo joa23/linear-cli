@@ -172,33 +172,33 @@ func formatNotificationList(notifications []core.Notification) string {
 func formatNotificationType(t string) string {
 	typeMap := map[string]string{
 		// Mentions
-		"issueMention":            "@Mention",
-		"issueCommentMention":     "@Mention in comment",
-		"IssueNotification":       "Issue update",
+		"issueMention":        "@Mention",
+		"issueCommentMention": "@Mention in comment",
+		"IssueNotification":   "Issue update",
 
 		// Assignments
-		"issueAssignment":         "Assigned",
-		"issueAssignedToYou":      "Assigned to you",
-		"issueUnassignedFromYou":  "Unassigned from you",
+		"issueAssignment":        "Assigned",
+		"issueAssignedToYou":     "Assigned to you",
+		"issueUnassignedFromYou": "Unassigned from you",
 
 		// Subscriptions
-		"issueSubscribed":         "Subscribed",
+		"issueSubscribed": "Subscribed",
 
 		// Comments
-		"issueNewComment":         "New comment",
-		"issueCommentReaction":    "Reaction to comment",
+		"issueNewComment":      "New comment",
+		"issueCommentReaction": "Reaction to comment",
 
 		// Status changes
-		"issueStatusChanged":      "Status changed",
-		"issuePriorityChanged":    "Priority changed",
-		"issueCreated":            "Issue created",
-		"issueCompleted":          "Completed",
-		"issueDue":                "Due soon",
+		"issueStatusChanged":   "Status changed",
+		"issuePriorityChanged": "Priority changed",
+		"issueCreated":         "Issue created",
+		"issueCompleted":       "Completed",
+		"issueDue":             "Due soon",
 
 		// Projects
-		"projectUpdate":           "Project update",
-		"projectMilestoneUpdate":  "Milestone update",
-		"ProjectNotification":     "Project update",
+		"projectUpdate":          "Project update",
+		"projectMilestoneUpdate": "Milestone update",
+		"ProjectNotification":    "Project update",
 	}
 
 	if label, ok := typeMap[t]; ok {

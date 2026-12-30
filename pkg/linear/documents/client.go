@@ -41,6 +41,7 @@ const documentFields = `
 
 // ListFilter holds filter criteria for listing documents. All IDs must be UUIDs.
 type ListFilter struct {
+	After           string // EndCursor of the page before
 	ProjectID       string
 	IssueID         string
 	TeamID          string
@@ -106,8 +107,8 @@ func buildFilter(f *ListFilter) map[string]interface{} {
 // ListDocuments returns documents matching the filter, newest updated first.
 func (dc *Client) ListDocuments(filter *ListFilter, limit int) (*ListResult, error) {
 	const query = `
-		query Documents($first: Int!, $filter: DocumentFilter, $includeArchived: Boolean) {
-			documents(first: $first, filter: $filter, includeArchived: $includeArchived, orderBy: updatedAt) {
+		query Documents($first: Int!, $after: String, $filter: DocumentFilter, $includeArchived: Boolean) {
+			documents(first: $first, after: $after, filter: $filter, includeArchived: $includeArchived, orderBy: updatedAt) {
 				nodes {` + documentListFields + `}
 				pageInfo {
 					hasNextPage
@@ -126,6 +127,9 @@ func (dc *Client) ListDocuments(filter *ListFilter, limit int) (*ListResult, err
 	}
 	if f := buildFilter(filter); f != nil {
 		variables["filter"] = f
+	}
+	if filter != nil && filter.After != "" {
+		variables["after"] = filter.After
 	}
 	if filter != nil && filter.IncludeArchived {
 		variables["includeArchived"] = true

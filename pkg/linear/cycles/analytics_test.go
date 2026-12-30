@@ -218,8 +218,8 @@ func TestGenerateCapacityRecommendation(t *testing.T) {
 		AvgScopeCreepPercent: 12.3,
 		AvgThroughput:        15.0,
 		MedianVelocity:       35.0,
-		P80Velocity:          32.0, // Conservative
-		P20Velocity:          38.0, // Optimistic
+		P80Velocity:          38.0, // Optimistic
+		P20Velocity:          32.0, // Conservative
 	}
 
 	rec := GenerateCapacityRecommendation(analysis, false)

@@ -7,26 +7,6 @@ import (
 	"github.com/joa23/linear-cli/pkg/linear/core"
 )
 
-// Issue formats a single issue
-func (f *Formatter) Issue(issue *core.Issue, fmt Format) string {
-	if issue == nil {
-		return ""
-	}
-
-	switch fmt {
-	case Minimal:
-		return f.issueMinimal(issue)
-	case Compact:
-		return f.issueCompact(issue)
-	case Detailed:
-		return f.issueDetailed(issue)
-	case Full:
-		return f.issueFull(issue)
-	default:
-		return f.issueCompact(issue)
-	}
-}
-
 // IssueCreated formats the confirmation for a freshly created issue: the
 // identifier on the first line, then the URL.
 //
@@ -43,65 +23,6 @@ func (f *Formatter) IssueCreated(issue *core.Issue) string {
 	return fmtSprintf("%s: %s\nURL: %s", issue.Identifier, issue.Title, issue.URL)
 }
 
-// IssueList formats a list of issues with optional pagination
-func (f *Formatter) IssueList(issues []core.Issue, fmt Format, page *Pagination) string {
-	if len(issues) == 0 {
-		return "No issues found."
-	}
-
-	var b strings.Builder
-
-	// Header with range
-	if page != nil {
-		b.WriteString(formatPaginationHeader("ISSUES", page))
-	} else {
-		b.WriteString(fmtSprintf("ISSUES (%d)\n", len(issues)))
-	}
-	b.WriteString(line(40))
-	b.WriteString("\n")
-
-	// Format each issue
-	for _, issue := range issues {
-		b.WriteString(f.Issue(&issue, fmt))
-		b.WriteString("\n")
-	}
-
-	// Pagination footer
-	if page != nil && page.HasNextPage {
-		b.WriteString(line(40))
-		b.WriteString("\n")
-		b.WriteString("More results available.\n")
-		nextStart := page.Start + page.Limit
-		b.WriteString(fmtSprintf("Next page: linear issues list --start %d --limit %d\n",
-			nextStart, page.Limit))
-	}
-
-	return b.String()
-}
-
-// formatPaginationHeader creates consistent headers for list commands
-func formatPaginationHeader(resource string, page *Pagination) string {
-	start := page.Start + 1 // Convert to 1-indexed for display
-	end := page.Start + page.Count
-
-	// Show exact total when available (from viewer.assignedIssues)
-	if page.TotalCount > 0 {
-		return fmtSprintf("%s (%d-%d of %d)\n", resource, start, end, page.TotalCount)
-	}
-
-	// Fallback: show + when more pages exist
-	if page.HasNextPage {
-		return fmtSprintf("%s (%d-%d+)\n", resource, start, end)
-	}
-	return fmtSprintf("%s (%d-%d)\n", resource, start, end)
-}
-
-func (f *Formatter) issueMinimal(issue *core.Issue) string {
-	// Format: CEN-123 [State] Title
-	state := issue.State.Name
-	return fmtSprintf("%s [%s] %s", issue.Identifier, state, truncate(issue.Title, 60))
-}
-
 // ownershipLabels names the person who owns the issue and, if there is one,
 // the agent who works on it
 func ownershipLabels(issue *core.Issue) []string {
@@ -114,69 +35,6 @@ func ownershipLabels(issue *core.Issue) []string {
 		labels = append(labels, "Delegate:"+issue.Delegate.Name)
 	}
 	return labels
-}
-
-func (f *Formatter) issueCompact(issue *core.Issue) string {
-	var b strings.Builder
-
-	// Line 1: Identifier [State] Title
-	b.WriteString(fmtSprintf("%s [%s] %s\n", issue.Identifier, issue.State.Name, issue.Title))
-
-	// Line 2: Metadata (assignee, delegate, priority, estimate, cycle)
-	meta := ownershipLabels(issue)
-
-	if pLabel := priorityLabel(issue.Priority); pLabel != "" {
-		meta = append(meta, pLabel)
-	}
-
-	if issue.Estimate != nil {
-		meta = append(meta, fmtSprintf("Est:%.0f", *issue.Estimate))
-	}
-
-	if issue.Cycle != nil {
-		meta = append(meta, fmtSprintf("Cycle:%d", issue.Cycle.Number))
-	}
-
-	if issue.DueDate != nil {
-		meta = append(meta, fmtSprintf("Due:%s", formatDate(*issue.DueDate)))
-	}
-
-	b.WriteString("  ")
-	b.WriteString(strings.Join(meta, " | "))
-	b.WriteString("\n")
-
-	// Line 3: Project (if any)
-	if issue.Project != nil {
-		b.WriteString(fmtSprintf("  Project: %s\n", issue.Project.Name))
-	}
-
-	// Line 4: Parent/Children (if any)
-	if issue.Parent != nil {
-		b.WriteString(fmtSprintf("  Parent: %s\n", issue.Parent.Identifier))
-	}
-	if issue.Children.Nodes != nil && len(issue.Children.Nodes) > 0 {
-		var childIDs []string
-		for _, child := range issue.Children.Nodes {
-			childIDs = append(childIDs, child.Identifier)
-		}
-		b.WriteString(fmtSprintf("  Sub-issues (%d): %s\n", len(childIDs), strings.Join(childIDs, ", ")))
-	}
-
-	return b.String()
-}
-
-func (f *Formatter) issueDetailed(issue *core.Issue) string {
-	var b strings.Builder
-	writeIssueBody(&b, issue)
-	writeCommentsDetailed(&b, issue)
-	return b.String()
-}
-
-func (f *Formatter) issueFull(issue *core.Issue) string {
-	var b strings.Builder
-	writeIssueBody(&b, issue)
-	writeCommentsFull(&b, issue)
-	return b.String()
 }
 
 // writeIssueBody writes the shared body content (header through attachments)
@@ -276,7 +134,7 @@ func writeCommentsDetailed(b *strings.Builder, issue *core.Issue) {
 		b.WriteString("\n")
 		for _, comment := range issue.Comments.Nodes {
 			b.WriteString(fmtSprintf("@%s (%s):\n", comment.User.Name, formatDate(comment.CreatedAt)))
-			body := truncate(cleanDescription(comment.Body), 200)
+			body := Truncate(cleanDescription(comment.Body), 200)
 			for _, line := range strings.Split(body, "\n") {
 				b.WriteString(fmtSprintf("  %s\n", line))
 			}
@@ -302,7 +160,7 @@ func writeCommentsFull(b *strings.Builder, issue *core.Issue) {
 	}
 }
 
-// fmtSprintf is an alias for fmt.Sprintf to avoid conflict with format.Format
+// fmtSprintf is an alias for fmt.Sprintf
 func fmtSprintf(format string, a ...interface{}) string {
 	return fmt.Sprintf(format, a...)
 }

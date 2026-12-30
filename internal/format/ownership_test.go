@@ -27,16 +27,14 @@ func TestIssueText_ShowsAssigneeAndDelegate(t *testing.T) {
 			issue := &core.Issue{Identifier: "QA-1", Title: "T", Assignee: tt.assignee, Delegate: tt.delegate}
 			f := New()
 			for renderer, out := range map[string]string{
-				"formatter": f.Issue(issue, Compact),
-				"renderer":  f.RenderIssue(issue, VerbosityCompact, OutputText),
+				"renderer": f.RenderIssue(issue, VerbosityCompact, OutputText),
 			} {
 				if !strings.Contains(out, tt.compact) {
 					t.Errorf("%s compact = %q, want it to contain %q", renderer, out, tt.compact)
 				}
 			}
 			for renderer, out := range map[string]string{
-				"formatter": f.Issue(issue, Full),
-				"renderer":  f.RenderIssue(issue, VerbosityFull, OutputText),
+				"renderer": f.RenderIssue(issue, VerbosityFull, OutputText),
 			} {
 				for _, want := range tt.full {
 					if !strings.Contains(out, want) {

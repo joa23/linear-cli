@@ -1,11 +1,14 @@
 package cli
 
 import (
-	"errors"
 	"fmt"
+	"sort"
+	"strings"
 
 	"github.com/joa23/linear-cli/internal/format"
 	"github.com/joa23/linear-cli/internal/service"
+	"github.com/joa23/linear-cli/pkg/linear"
+	"github.com/joa23/linear-cli/pkg/linear/core"
 	"github.com/spf13/cobra"
 )
 
@@ -40,8 +43,8 @@ func newIssuesCmd() *cobra.Command {
 
 func newIssuesListCmd() *cobra.Command {
 	var (
-		flags                 issueFilterFlags
-		formatStr, outputType string
+		flags issueFilterFlags
+		out   outputFlags
 	)
 
 	cmd := &cobra.Command{
@@ -99,39 +102,23 @@ TIP: Use --format full for detailed output, --format minimal for concise output.
 				return err
 			}
 			if filters.TeamID == "" {
-				return errors.New(ErrTeamRequired)
+				return errTeamRequired
 			}
-			verbosity, output, err := parseOutputFlags(formatStr, outputType)
-			if err != nil {
-				return err
-			}
-			deps, err := getDeps(cmd)
-			if err != nil {
-				return err
-			}
-
-			result, err := deps.Issues.SearchWithOutput(filters, verbosity, output)
-			if err != nil {
-				return fmt.Errorf("failed to list issues: %w", err)
-			}
-			fmt.Println(result)
-			return nil
+			return out.show(cmd, func(deps *Dependencies, verbosity format.Verbosity, output format.OutputType) (string, error) {
+				return deps.Issues.Search(filters, verbosity, output)
+			})
 		},
 	}
 
 	flags.register(cmd)
-	cmd.Flags().StringVarP(&flags.sortBy, "sort", "s", "", "Sort by: created, updated")
-	cmd.Flags().StringVarP(&formatStr, "format", "f", "compact", "Verbosity level: minimal|compact|detailed|full")
-	cmd.Flags().StringVarP(&outputType, "output", "o", "text", "Output format: text|json")
+	cmd.Flags().StringVarP(&flags.sortBy, "sort", "s", "", "Sort by: created, updated (newest first)")
+	out.register(cmd, "compact")
 
 	return cmd
 }
 
 func newIssuesGetCmd() *cobra.Command {
-	var (
-		formatStr  string
-		outputType string
-	)
+	var out outputFlags
 
 	cmd := &cobra.Command{
 		Use:   "get <issue-id>",
@@ -154,36 +141,13 @@ Images in the description (uploads.linear.app/...) require auth — use:
   linear attachments download "https://uploads.linear.app/..."`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			issueID := args[0]
-
-			deps, err := getDeps(cmd)
-			if err != nil {
-				return err
-			}
-
-			// Parse format and output type
-			verbosity, err := format.ParseVerbosity(formatStr)
-			if err != nil {
-				return fmt.Errorf("invalid format: %w", err)
-			}
-
-			output, err := format.ParseOutputType(outputType)
-			if err != nil {
-				return fmt.Errorf("invalid output type: %w", err)
-			}
-
-			result, err := deps.Issues.GetWithOutput(issueID, verbosity, output)
-			if err != nil {
-				return fmt.Errorf("failed to get issue: %w", err)
-			}
-
-			fmt.Println(result)
-			return nil
+			return out.show(cmd, func(deps *Dependencies, verbosity format.Verbosity, output format.OutputType) (string, error) {
+				return deps.Issues.Get(args[0], verbosity, output)
+			})
 		},
 	}
 
-	cmd.Flags().StringVarP(&formatStr, "format", "f", "detailed", "Verbosity level: minimal|compact|detailed|full")
-	cmd.Flags().StringVarP(&outputType, "output", "o", "text", "Output format: text|json")
+	out.register(cmd, "detailed")
 
 	return cmd
 }
@@ -348,16 +312,36 @@ LABEL MODES:
 	return cmd
 }
 
+// commentFlags hold the text of a comment or a reply
+type commentFlags struct {
+	body        string
+	attachFiles []string
+}
+
+func (f *commentFlags) register(cmd *cobra.Command) {
+	cmd.Flags().StringVarP(&f.body, "body", "b", "", "Text (use - for stdin)")
+	cmd.Flags().StringArrayVar(&f.attachFiles, "attach", nil, "Embed file as inline image in body (repeatable); for sidebar cards use: attachments create")
+}
+
+// read returns the text, after it uploads any attached files
+func (f *commentFlags) read(client *linear.Client) (string, error) {
+	text, err := getDescriptionFromFlagOrStdin(f.body)
+	if err != nil {
+		return "", fmt.Errorf("failed to read body: %w", err)
+	}
+	if text == "" && len(f.attachFiles) == 0 {
+		return "", fmt.Errorf("a text is required: --body \"...\", or --body - to read stdin")
+	}
+	return uploadAndAppendAttachments(client, text, f.attachFiles)
+}
+
 func newIssuesCommentCmd() *cobra.Command {
-	var (
-		body        string
-		attachFiles []string
-	)
+	var text commentFlags
 
 	cmd := &cobra.Command{
 		Use:   "comment <issue-id>",
 		Short: "Add a comment to an issue",
-		Long:  `Add a comment to an issue. Comment body can be provided via --body flag or piped from stdin.`,
+		Long:  `Add a comment to an issue. Comment body comes from --body; use --body - to read stdin.`,
 		Example: `  # Add a simple comment
   linear issues comment CEN-123 --body "This is a comment"
 
@@ -365,109 +349,100 @@ func newIssuesCommentCmd() *cobra.Command {
   linear issues comment CEN-123 --body "Bug screenshot:" --attach /tmp/screenshot.png
 
   # Pipe content from file
-  cat notes.md | linear issues comment CEN-123`,
+  cat notes.md | linear issues comment CEN-123 --body -`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			issueID := args[0]
-
-			// Get Linear client
 			deps, err := getDeps(cmd)
 			if err != nil {
 				return err
 			}
-
-			// Get body from flag or stdin
-			commentBody, err := getDescriptionFromFlagOrStdin(body)
+			body, err := text.read(deps.Client)
 			if err != nil {
-				return fmt.Errorf("failed to read comment body: %w", err)
+				return err
 			}
-
-			// Upload attachments and append to body
-			if len(attachFiles) > 0 {
-				commentBody, err = uploadAndAppendAttachments(deps.Client, commentBody, attachFiles)
-				if err != nil {
-					return err
-				}
-			}
-
-			if commentBody == "" {
-				return fmt.Errorf("comment body is required. Use --body flag or pipe content to stdin")
-			}
-
-			// Get the issue first to get its ID (comments need issue ID, not identifier)
-
-			issue, err := deps.Client.Issues.GetIssue(issueID)
+			issue, err := deps.Client.Issues.GetIssue(args[0]) // comments need the ID
 			if err != nil {
 				return fmt.Errorf("failed to get issue: %w", err)
 			}
-
-			// Create the comment
-			comment, err := deps.Client.Comments.CreateComment(issue.ID, commentBody)
+			comment, err := deps.Client.Comments.CreateComment(issue.ID, body)
 			if err != nil {
 				return fmt.Errorf("failed to create comment: %w", err)
 			}
-
-			fmt.Printf("Comment added to %s\n", issue.Identifier)
-			fmt.Printf("  ID: %s\n", comment.ID)
-			fmt.Printf("  By: %s\n", comment.User.Name)
+			fmt.Printf("Comment added to %s\n  ID: %s\n  By: %s\n", issue.Identifier, comment.ID, comment.User.Name)
 			return nil
 		},
 	}
 
-	cmd.Flags().StringVarP(&body, "body", "b", "", "Comment body (or pipe to stdin)")
-	cmd.Flags().StringArrayVar(&attachFiles, "attach", nil, "Embed file as inline image in body (repeatable); for sidebar cards use: attachments create")
+	text.register(cmd)
 
 	return cmd
 }
 
 func newIssuesCommentsCmd() *cobra.Command {
-	return &cobra.Command{
+	var last int
+
+	cmd := &cobra.Command{
 		Use:   "comments <issue-id>",
 		Short: "List comments on an issue",
-		Long:  "Display all comments on a specific issue.",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			issueID := args[0]
+		Long:  "Display all comments on an issue in full.",
+		Example: `  # All comments
+  linear issues comments CEN-123
 
+  # Only the last 5
+  linear issues comments CEN-123 --last 5`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
 			deps, err := getDeps(cmd)
 			if err != nil {
 				return err
 			}
-
-			// Resolve issue identifier to get the UUID
-			issue, err := deps.Client.Issues.GetIssue(issueID)
+			issue, err := deps.Client.Issues.GetIssue(args[0]) // comments need the ID
 			if err != nil {
 				return fmt.Errorf("failed to get issue: %w", err)
 			}
-
 			comments, err := deps.Client.Comments.GetIssueComments(issue.ID)
 			if err != nil {
 				return fmt.Errorf("failed to get comments: %w", err)
 			}
-
-			if len(comments) == 0 {
-				fmt.Printf("No comments on %s\n", issue.Identifier)
-				return nil
-			}
-
-			fmt.Printf("COMMENTS ON %s (%d)\n", issue.Identifier, len(comments))
-			fmt.Println("────────────────────────────────────────")
-			for _, c := range comments {
-				prefix := ""
-				if c.Parent != nil {
-					prefix = "  ↳ "
-				}
-				fmt.Printf("%s%s (%s):\n", prefix, c.User.Name, c.CreatedAt[:10])
-				// Truncate long comments
-				body := c.Body
-				if len(body) > 200 {
-					body = body[:200] + "..."
-				}
-				fmt.Printf("%s  %s\n\n", prefix, body)
-			}
+			fmt.Println(renderComments(issue.Identifier, comments, last))
 			return nil
 		},
 	}
+
+	cmd.Flags().IntVar(&last, "last", 0, "Show only this many of the newest comments")
+
+	return cmd
+}
+
+// renderComments writes comments from old to new. If last is above zero, only
+// that many of the newest ones are written.
+func renderComments(issue string, comments []core.Comment, last int) string {
+	if len(comments) == 0 {
+		return fmt.Sprintf("No comments on %s", issue)
+	}
+	comments = append([]core.Comment(nil), comments...)
+	sort.SliceStable(comments, func(i, j int) bool { return comments[i].CreatedAt < comments[j].CreatedAt })
+
+	count := fmt.Sprint(len(comments))
+	if last > 0 && last < len(comments) {
+		count = fmt.Sprintf("last %d of %d", last, len(comments))
+		comments = comments[len(comments)-last:]
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "COMMENTS ON %s (%s)\n%s\n", issue, count, strings.Repeat("─", 40))
+	for _, comment := range comments {
+		indent := ""
+		if comment.Parent != nil {
+			indent = "  ↳ "
+		}
+		date, _, _ := strings.Cut(comment.CreatedAt, "T")
+		fmt.Fprintf(&b, "%s%s (%s):\n", indent, comment.User.Name, date)
+		for _, line := range strings.Split(comment.Body, "\n") {
+			fmt.Fprintf(&b, "  %s\n", line)
+		}
+		b.WriteString("\n")
+	}
+	return strings.TrimRight(b.String(), "\n")
 }
 
 func newIssuesSlugCmd() *cobra.Command {
@@ -538,15 +513,12 @@ cards (GitHub, Figma, Slack) are listed as links under a References section.`,
 }
 
 func newIssuesReplyCmd() *cobra.Command {
-	var (
-		body        string
-		attachFiles []string
-	)
+	var text commentFlags
 
 	cmd := &cobra.Command{
 		Use:   "reply <issue-id> <comment-id>",
 		Short: "Reply to a comment",
-		Long:  `Reply to an existing comment on an issue. Reply body can be provided via --body flag or piped from stdin.`,
+		Long:  `Reply to an existing comment on an issue. Reply body comes from --body; use --body - to read stdin.`,
 		Example: `  # Reply to a comment
   linear issues reply CEN-123 abc-comment-id --body "Thanks for the feedback!"
 
@@ -554,48 +526,27 @@ func newIssuesReplyCmd() *cobra.Command {
   linear issues reply CEN-123 abc-comment-id --body "Here's the fix:" --attach /tmp/screenshot.png
 
   # Pipe content from file
-  cat response.md | linear issues reply CEN-123 abc-comment-id`,
+  cat response.md | linear issues reply CEN-123 abc-comment-id --body -`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			issueID := args[0]
-			commentID := args[1]
 			deps, err := getDeps(cmd)
 			if err != nil {
 				return err
 			}
-
-			// Get body from flag or stdin
-			replyBody, err := getDescriptionFromFlagOrStdin(body)
+			body, err := text.read(deps.Client)
 			if err != nil {
-				return fmt.Errorf("failed to read reply body: %w", err)
+				return err
 			}
-
-			// Upload attachments and append to body
-			if len(attachFiles) > 0 {
-				replyBody, err = uploadAndAppendAttachments(deps.Client, replyBody, attachFiles)
-				if err != nil {
-					return err
-				}
-			}
-
-			if replyBody == "" {
-				return fmt.Errorf("reply body is required. Use --body flag or pipe content to stdin")
-			}
-
-			comment, err := deps.Issues.ReplyToComment(issueID, commentID, replyBody)
+			comment, err := deps.Issues.ReplyToComment(args[0], args[1], body)
 			if err != nil {
 				return fmt.Errorf("failed to create reply: %w", err)
 			}
-
-			fmt.Printf("Reply added to comment on %s\n", issueID)
-			fmt.Printf("  ID: %s\n", comment.ID)
-			fmt.Printf("  By: %s\n", comment.User.Name)
+			fmt.Printf("Reply added to comment on %s\n  ID: %s\n  By: %s\n", args[0], comment.ID, comment.User.Name)
 			return nil
 		},
 	}
 
-	cmd.Flags().StringVarP(&body, "body", "b", "", "Reply body (or pipe to stdin)")
-	cmd.Flags().StringArrayVar(&attachFiles, "attach", nil, "Embed file as inline image in body (repeatable); for sidebar cards use: attachments create")
+	text.register(cmd)
 
 	return cmd
 }

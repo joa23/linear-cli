@@ -21,18 +21,8 @@ func NewProjectService(client ProjectClientOperations, formatter *format.Formatt
 	}
 }
 
-// Get retrieves a single project by ID (legacy method)
-func (s *ProjectService) Get(projectID string) (string, error) {
-	project, err := s.client.ProjectClient().GetProject(projectID)
-	if err != nil {
-		return "", fmt.Errorf("failed to get project %s: %w", projectID, err)
-	}
-
-	return s.formatter.Project(project), nil
-}
-
-// GetWithOutput retrieves a single project with new renderer architecture
-func (s *ProjectService) GetWithOutput(projectID string, verbosity format.Verbosity, outputType format.OutputType) (string, error) {
+// Get retrieves a single project
+func (s *ProjectService) Get(projectID string, verbosity format.Verbosity, outputType format.OutputType) (string, error) {
 	project, err := s.client.ProjectClient().GetProject(projectID)
 	if err != nil {
 		return "", fmt.Errorf("failed to get project %s: %w", projectID, err)
@@ -41,13 +31,13 @@ func (s *ProjectService) GetWithOutput(projectID string, verbosity format.Verbos
 	return s.formatter.RenderProject(project, verbosity, outputType), nil
 }
 
-// ListAllWithOutput lists all projects with new renderer architecture
-func (s *ProjectService) ListAllWithOutput(limit int, verbosity format.Verbosity, outputType format.OutputType) (string, error) {
+// Search lists projects whose name contains a text; an empty text matches all
+func (s *ProjectService) Search(name string, limit int, verbosity format.Verbosity, outputType format.OutputType) (string, error) {
 	if limit <= 0 {
 		limit = 50
 	}
 
-	projects, err := s.client.ProjectClient().ListAllProjects(limit)
+	projects, err := s.client.ProjectClient().SearchProjects(name, limit)
 	if err != nil {
 		return "", fmt.Errorf("failed to list projects: %w", err)
 	}
@@ -55,8 +45,8 @@ func (s *ProjectService) ListAllWithOutput(limit int, verbosity format.Verbosity
 	return s.formatter.RenderProjectList(projects, verbosity, outputType, nil), nil
 }
 
-// ListByTeamWithOutput lists all projects for a team with new renderer architecture
-func (s *ProjectService) ListByTeamWithOutput(teamID string, limit int, verbosity format.Verbosity, outputType format.OutputType) (string, error) {
+// ListByTeam lists all projects for a team
+func (s *ProjectService) ListByTeam(teamID string, limit int, verbosity format.Verbosity, outputType format.OutputType) (string, error) {
 	if limit <= 0 {
 		limit = 50
 	}
@@ -75,8 +65,8 @@ func (s *ProjectService) ListByTeamWithOutput(teamID string, limit int, verbosit
 	return s.formatter.RenderProjectList(projects, verbosity, outputType, nil), nil
 }
 
-// ListUserProjectsWithOutput lists user projects with new renderer architecture
-func (s *ProjectService) ListUserProjectsWithOutput(limit int, verbosity format.Verbosity, outputType format.OutputType) (string, error) {
+// ListUserProjects lists user projects
+func (s *ProjectService) ListUserProjects(limit int, verbosity format.Verbosity, outputType format.OutputType) (string, error) {
 	if limit <= 0 {
 		limit = 50
 	}
@@ -159,7 +149,7 @@ func (s *ProjectService) Create(input *CreateProjectInput) (string, error) {
 		}
 	}
 
-	return s.formatter.Project(project), nil
+	return s.formatter.RenderProject(project, format.VerbosityFull, format.OutputText), nil
 }
 
 // UpdateProjectInput represents input for updating a project
@@ -211,5 +201,5 @@ func (s *ProjectService) Update(projectID string, input *UpdateProjectInput) (st
 		return "", fmt.Errorf("failed to update project: %w", err)
 	}
 
-	return s.formatter.Project(project), nil
+	return s.formatter.RenderProject(project, format.VerbosityFull, format.OutputText), nil
 }

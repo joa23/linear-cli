@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"errors"
 	"fmt"
 
 	"github.com/joa23/linear-cli/internal/format"
@@ -28,10 +27,12 @@ func newProjectsCmd() *cobra.Command {
 }
 
 func newProjectsListCmd() *cobra.Command {
-	var mine bool
-	var teamID string
-	var limit int
-	var formatStr, outputType string
+	var (
+		mine  bool
+		team  string
+		limit int
+		out   outputFlags
+	)
 
 	cmd := &cobra.Command{
 		Use:   "list",
@@ -52,62 +53,35 @@ func newProjectsListCmd() *cobra.Command {
   # Output as JSON
   linear projects list --output json`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			deps, err := getDeps(cmd)
-			if err != nil {
-				return err
-			}
-
-			// Set default limit
 			limit, err := validateAndNormalizeLimit(limit)
 			if err != nil {
 				return err
 			}
-
-			// Parse format flags
-			verbosity, err := format.ParseVerbosity(formatStr)
-			if err != nil {
-				return err
-			}
-			output, err := format.ParseOutputType(outputType)
-			if err != nil {
-				return err
-			}
-
-			var result string
 			if mine {
-				// --mine overrides team requirement
-				result, err = deps.Projects.ListUserProjectsWithOutput(limit, verbosity, output)
-			} else {
-				// Get team from flag or config
-				if teamID == "" {
-					teamID = GetDefaultTeam()
-				}
-				if teamID == "" {
-					return errors.New(ErrTeamRequired)
-				}
-
-				result, err = deps.Projects.ListByTeamWithOutput(teamID, limit, verbosity, output)
+				return out.show(cmd, func(deps *Dependencies, verbosity format.Verbosity, output format.OutputType) (string, error) {
+					return deps.Projects.ListUserProjects(limit, verbosity, output)
+				})
 			}
+			team, err := teamOrDefault(team)
 			if err != nil {
-				return fmt.Errorf("failed to list projects: %w", err)
+				return err
 			}
-
-			fmt.Println(result)
-			return nil
+			return out.show(cmd, func(deps *Dependencies, verbosity format.Verbosity, output format.OutputType) (string, error) {
+				return deps.Projects.ListByTeam(team, limit, verbosity, output)
+			})
 		},
 	}
 
 	cmd.Flags().BoolVar(&mine, "mine", false, "Only show projects you're involved in (ignores team)")
-	cmd.Flags().StringVarP(&teamID, "team", "t", "", TeamFlagDescription)
+	cmd.Flags().StringVarP(&team, "team", "t", "", TeamFlagDescription)
 	cmd.Flags().IntVarP(&limit, "limit", "n", 25, "Number of projects to return")
-	cmd.Flags().StringVarP(&formatStr, "format", "f", "compact", "Verbosity: minimal|compact|detailed|full")
-	cmd.Flags().StringVarP(&outputType, "output", "o", "text", "Output: text|json")
+	out.register(cmd, "compact")
 
 	return cmd
 }
 
 func newProjectsGetCmd() *cobra.Command {
-	var formatStr, outputType string
+	var out outputFlags
 
 	cmd := &cobra.Command{
 		Use:   "get <project-id>",
@@ -120,47 +94,50 @@ func newProjectsGetCmd() *cobra.Command {
   linear projects get PROJ-123 --output json`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			projectID := args[0]
-
-			deps, err := getDeps(cmd)
-			if err != nil {
-				return err
-			}
-
-			// Parse format flags
-			verbosity, err := format.ParseVerbosity(formatStr)
-			if err != nil {
-				return err
-			}
-			output, err := format.ParseOutputType(outputType)
-			if err != nil {
-				return err
-			}
-
-			result, err := deps.Projects.GetWithOutput(projectID, verbosity, output)
-			if err != nil {
-				return fmt.Errorf("failed to get project: %w", err)
-			}
-
-			fmt.Println(result)
-			return nil
+			return out.show(cmd, func(deps *Dependencies, verbosity format.Verbosity, output format.OutputType) (string, error) {
+				return deps.Projects.Get(args[0], verbosity, output)
+			})
 		},
 	}
 
-	cmd.Flags().StringVarP(&formatStr, "format", "f", "full", "Verbosity: minimal|compact|detailed|full")
-	cmd.Flags().StringVarP(&outputType, "output", "o", "text", "Output: text|json")
+	out.register(cmd, "full")
 
 	return cmd
 }
 
+// projectFlags are the fields that `projects create` and `projects update` share
+type projectFlags struct {
+	description, state, lead, startDate, endDate string
+}
+
+func (f *projectFlags) register(cmd *cobra.Command) {
+	flags := cmd.Flags()
+	flags.StringVarP(&f.description, "description", "d", "", "Project description (use - for stdin)")
+	flags.StringVarP(&f.state, "state", "s", "", "Project state: planned, started, paused, completed, canceled")
+	flags.StringVarP(&f.lead, "lead", "l", "", "Project lead name (use 'me' for yourself)")
+	flags.StringVar(&f.startDate, "start-date", "", "Start date YYYY-MM-DD")
+	flags.StringVar(&f.endDate, "end-date", "", "Target end date YYYY-MM-DD")
+}
+
+// resolve reads the description from stdin if asked, and finds the lead's ID
+func (f projectFlags) resolve(deps *Dependencies) (projectFlags, error) {
+	var err error
+	if f.description, err = getDescriptionFromFlagOrStdin(f.description); err != nil {
+		return f, fmt.Errorf("failed to read description: %w", err)
+	}
+	if f.lead != "" {
+		name := f.lead
+		if f.lead, err = deps.Users.ResolveByName(name); err != nil {
+			return f, fmt.Errorf("failed to resolve lead '%s': %w", name, err)
+		}
+	}
+	return f, nil
+}
+
 func newProjectsCreateCmd() *cobra.Command {
 	var (
-		team        string
-		description string
-		state       string
-		lead        string
-		startDate   string
-		endDate     string
+		team  string
+		flags projectFlags
 	)
 
 	cmd := &cobra.Command{
@@ -171,87 +148,52 @@ func newProjectsCreateCmd() *cobra.Command {
   linear projects create "Q1 Release" --team CEN
 
   # Create with description from stdin
-  cat project-spec.md | linear projects create "Q1 Release" --team CEN
+  cat project-spec.md | linear projects create "Q1 Release" --team CEN -d -
 
   # Create with all options
   linear projects create "Q1 Release" --team CEN --state started --lead Stefan`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			name := args[0]
 			deps, err := getDeps(cmd)
 			if err != nil {
 				return err
 			}
-
-			// Get team from flag or config
-			if team == "" {
-				team = GetDefaultTeam()
-			}
-			if team == "" {
-				return errors.New(ErrTeamRequired)
-			}
-
-			// Get description from flag or stdin
-			desc, err := getDescriptionFromFlagOrStdin(description)
+			team, err := teamOrDefault(team)
 			if err != nil {
-				return fmt.Errorf("failed to read description: %w", err)
+				return err
+			}
+			fields, err := flags.resolve(deps)
+			if err != nil {
+				return err
 			}
 
-			// Build create input
-			input := &service.CreateProjectInput{
-				Name:        name,
+			output, err := deps.Projects.Create(&service.CreateProjectInput{
+				Name:        args[0],
 				TeamID:      team,
-				Description: desc,
-			}
-
-			// Set optional fields
-			if state != "" {
-				input.State = state
-			}
-			if lead != "" {
-				// Resolve lead to user ID
-				leadID, err := deps.Users.ResolveByName(lead)
-				if err != nil {
-					return fmt.Errorf("failed to resolve lead '%s': %w", lead, err)
-				}
-				input.LeadID = leadID
-			}
-			if startDate != "" {
-				input.StartDate = startDate
-			}
-			if endDate != "" {
-				input.EndDate = endDate
-			}
-
-			output, err := deps.Projects.Create(input)
+				Description: fields.description,
+				State:       fields.state,
+				LeadID:      fields.lead,
+				StartDate:   fields.startDate,
+				EndDate:     fields.endDate,
+			})
 			if err != nil {
 				return fmt.Errorf("failed to create project: %w", err)
 			}
-
 			fmt.Println(output)
 			return nil
 		},
 	}
 
-	// Add flags (with short versions for common flags)
 	cmd.Flags().StringVarP(&team, "team", "t", "", TeamFlagDescription)
-	cmd.Flags().StringVarP(&description, "description", "d", "", "Project description (or pipe to stdin)")
-	cmd.Flags().StringVarP(&state, "state", "s", "", "Project state: planned, started, paused, completed, canceled")
-	cmd.Flags().StringVarP(&lead, "lead", "l", "", "Project lead name (use 'me' for yourself)")
-	cmd.Flags().StringVar(&startDate, "start-date", "", "Start date YYYY-MM-DD")
-	cmd.Flags().StringVar(&endDate, "end-date", "", "Target end date YYYY-MM-DD")
+	flags.register(cmd)
 
 	return cmd
 }
 
 func newProjectsUpdateCmd() *cobra.Command {
 	var (
-		name        string
-		description string
-		state       string
-		lead        string
-		startDate   string
-		endDate     string
+		name  string
+		flags projectFlags
 	)
 
 	cmd := &cobra.Command{
@@ -265,73 +207,39 @@ func newProjectsUpdateCmd() *cobra.Command {
   linear projects update PROJ-123 --lead john@example.com
 
   # Update description from stdin
-  cat updated-spec.md | linear projects update PROJ-123`,
+  cat updated-spec.md | linear projects update PROJ-123 -d -`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			projectID := args[0]
+			if name == "" && flags == (projectFlags{}) {
+				return fmt.Errorf("no updates specified. Use flags like --state, --lead, etc")
+			}
 			deps, err := getDeps(cmd)
 			if err != nil {
 				return err
 			}
-
-			// Check if any updates provided (description="-" means stdin)
-			hasFlags := name != "" || description != "" || state != "" ||
-				lead != "" || startDate != "" || endDate != ""
-
-			if !hasFlags {
-				return fmt.Errorf("no updates specified. Use flags like --state, --lead, etc")
-			}
-
-			// Get description from flag or stdin
-			desc, err := getDescriptionFromFlagOrStdin(description)
+			fields, err := flags.resolve(deps)
 			if err != nil {
-				return fmt.Errorf("failed to read description: %w", err)
+				return err
 			}
 
-			// Build update input
-			input := &service.UpdateProjectInput{}
-
-			if name != "" {
-				input.Name = &name
-			}
-			if desc != "" {
-				input.Description = &desc
-			}
-			if state != "" {
-				input.State = &state
-			}
-			if lead != "" {
-				// Resolve lead to user ID
-				leadID, err := deps.Users.ResolveByName(lead)
-				if err != nil {
-					return fmt.Errorf("failed to resolve lead '%s': %w", lead, err)
-				}
-				input.LeadID = &leadID
-			}
-			if startDate != "" {
-				input.StartDate = &startDate
-			}
-			if endDate != "" {
-				input.EndDate = &endDate
-			}
-
-			output, err := deps.Projects.Update(projectID, input)
+			output, err := deps.Projects.Update(args[0], &service.UpdateProjectInput{
+				Name:        optionalString(name),
+				Description: optionalString(fields.description),
+				State:       optionalString(fields.state),
+				LeadID:      optionalString(fields.lead),
+				StartDate:   optionalString(fields.startDate),
+				EndDate:     optionalString(fields.endDate),
+			})
 			if err != nil {
 				return fmt.Errorf("failed to update project: %w", err)
 			}
-
 			fmt.Println(output)
 			return nil
 		},
 	}
 
-	// Add flags (with short versions for common flags)
 	cmd.Flags().StringVarP(&name, "name", "n", "", "Update project name")
-	cmd.Flags().StringVarP(&description, "description", "d", "", "Update description (or pipe to stdin)")
-	cmd.Flags().StringVarP(&state, "state", "s", "", "Update state: planned, started, paused, completed, canceled")
-	cmd.Flags().StringVarP(&lead, "lead", "l", "", "Update project lead (use 'me' for yourself)")
-	cmd.Flags().StringVar(&startDate, "start-date", "", "Update start date YYYY-MM-DD")
-	cmd.Flags().StringVar(&endDate, "end-date", "", "Update target end date YYYY-MM-DD")
+	flags.register(cmd)
 
 	return cmd
 }

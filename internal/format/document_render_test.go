@@ -117,7 +117,7 @@ func TestTextRenderer_RenderDocumentList(t *testing.T) {
 			{ID: "abcdefgh-1234", Title: "No slug", UpdatedAt: "2026-01-01T00:00:00Z", Team: &core.Team{Key: "QA"}},
 		}
 		out := r.RenderDocumentList(docs, VerbosityCompact, &Pagination{HasNextPage: true, EndCursor: "cur-1"})
-		if !strings.Contains(out, "DOCUMENTS (2)") {
+		if !strings.Contains(out, "DOCUMENTS (2") {
 			t.Errorf("missing header: %q", out)
 		}
 		if !strings.Contains(out, "913afa4d594c  API Spec  [Project Platform]  2026-01-16") {
@@ -129,7 +129,7 @@ func TestTextRenderer_RenderDocumentList(t *testing.T) {
 		if strings.Contains(out, "xxxx") {
 			t.Error("compact list must not include content")
 		}
-		if !strings.Contains(out, "Next: cursor=cur-1") {
+		if !strings.Contains(out, "--after cur-1") {
 			t.Errorf("missing pagination footer: %q", out)
 		}
 	})

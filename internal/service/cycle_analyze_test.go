@@ -77,7 +77,7 @@ func TestAnalyze(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			client := newAnalyzeClient(t, tt.cycles...)
-			got, err := NewCycleService(client, format.New()).AnalyzeWithOutput(&tt.input, format.VerbosityCompact, format.OutputText)
+			got, err := NewCycleService(client, format.New()).Analyze(&tt.input, format.VerbosityCompact, format.OutputText)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -90,5 +90,21 @@ func TestAnalyze(t *testing.T) {
 				t.Errorf("asked for %d cycles, want the default 10", client.limit)
 			}
 		})
+	}
+}
+
+func TestAnalyze_JSON(t *testing.T) {
+	for name, cycles := range map[string][]string{"with cycles": {"c1"}, "no cycles": nil, "nothing could be loaded": {"broken"}} {
+		out, err := NewCycleService(newAnalyzeClient(t, cycles...), format.New()).Analyze(&AnalyzeInput{TeamID: "CEN", IncludeRecommendation: true}, format.VerbosityCompact, format.OutputJSON)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got format.CycleAnalysisDTO
+		if err := json.Unmarshal([]byte(out), &got); err != nil {
+			t.Fatalf("%s: not JSON: %v\n%s", name, err, out)
+		}
+		if name == "with cycles" && (got.AvgVelocity != 8 || got.Team != "Core" || len(got.Cycles) != 1 || got.Recommendation == nil) || name != "with cycles" && got.CyclesAnalyzed != 0 {
+			t.Errorf("%s: %+v", name, got)
+		}
 	}
 }

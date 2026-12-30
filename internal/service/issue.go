@@ -41,8 +41,8 @@ type SearchFilters struct {
 	After         string
 }
 
-// GetWithOutput retrieves a single issue with new renderer architecture
-func (s *IssueService) GetWithOutput(identifier string, verbosity format.Verbosity, outputType format.OutputType) (string, error) {
+// Get retrieves a single issue
+func (s *IssueService) Get(identifier string, verbosity format.Verbosity, outputType format.OutputType) (string, error) {
 	issue, err := s.client.GetIssue(identifier)
 	if err != nil {
 		return "", fmt.Errorf("failed to get issue %s: %w", identifier, err)
@@ -51,8 +51,8 @@ func (s *IssueService) GetWithOutput(identifier string, verbosity format.Verbosi
 	return s.formatter.RenderIssue(issue, verbosity, outputType), nil
 }
 
-// SearchWithOutput searches for issues with the given filters
-func (s *IssueService) SearchWithOutput(filters *SearchFilters, verbosity format.Verbosity, outputType format.OutputType) (string, error) {
+// Search searches for issues with the given filters
+func (s *IssueService) Search(filters *SearchFilters, verbosity format.Verbosity, outputType format.OutputType) (string, error) {
 	if filters == nil {
 		filters = &SearchFilters{}
 	}
@@ -60,14 +60,7 @@ func (s *IssueService) SearchWithOutput(filters *SearchFilters, verbosity format
 	if err != nil {
 		return "", err
 	}
-	result, err := s.client.SearchIssues(linearFilters)
-	if err != nil {
-		return "", fmt.Errorf("failed to search issues: %w", err)
-	}
-	return s.formatter.RenderIssueList(result.Issues, verbosity, outputType, &format.Pagination{
-		HasNextPage: result.HasNextPage,
-		EndCursor:   result.EndCursor,
-	}), nil
+	return searchIssues(s.client, s.formatter, linearFilters, verbosity, outputType)
 }
 
 // CreateIssueInput represents input for creating an issue

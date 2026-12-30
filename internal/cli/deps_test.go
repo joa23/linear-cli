@@ -2,13 +2,14 @@ package cli
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
 func TestRenderDepsJSON_SingleIssue(t *testing.T) {
 	nodes := map[string]*DepNode{
-		"ENG-100": {ID: "uuid-100", Identifier: "ENG-100", Title: "Parent task", State: "In Progress"},
-		"ENG-101": {ID: "uuid-101", Identifier: "ENG-101", Title: "Blocked task", State: "Backlog"},
+		"ENG-100": {Identifier: "ENG-100", Title: "Parent task", State: "In Progress"},
+		"ENG-101": {Identifier: "ENG-101", Title: "Blocked task", State: "Backlog"},
 	}
 	edges := []DepEdge{
 		{From: "ENG-100", To: "ENG-101", Type: "blocks"},
@@ -49,8 +50,8 @@ func TestRenderDepsJSON_SingleIssue(t *testing.T) {
 
 func TestRenderDepsJSON_TeamMode(t *testing.T) {
 	nodes := map[string]*DepNode{
-		"ENG-100": {ID: "uuid-100", Identifier: "ENG-100", Title: "Parent task", State: "In Progress"},
-		"ENG-101": {ID: "uuid-101", Identifier: "ENG-101", Title: "Child task", State: "Backlog"},
+		"ENG-100": {Identifier: "ENG-100", Title: "Parent task", State: "In Progress"},
+		"ENG-101": {Identifier: "ENG-101", Title: "Child task", State: "Backlog"},
 	}
 	edges := []DepEdge{
 		{From: "ENG-100", To: "ENG-101", Type: "blocks"},
@@ -76,8 +77,8 @@ func TestRenderDepsJSON_TeamMode(t *testing.T) {
 
 func TestRenderDepsJSON_WithCycles(t *testing.T) {
 	nodes := map[string]*DepNode{
-		"ENG-100": {ID: "uuid-100", Identifier: "ENG-100", Title: "Issue A", State: "Todo"},
-		"ENG-101": {ID: "uuid-101", Identifier: "ENG-101", Title: "Issue B", State: "Todo"},
+		"ENG-100": {Identifier: "ENG-100", Title: "Issue A", State: "Todo"},
+		"ENG-101": {Identifier: "ENG-101", Title: "Issue B", State: "Todo"},
 	}
 	edges := []DepEdge{
 		{From: "ENG-100", To: "ENG-101", Type: "blocks"},
@@ -120,9 +121,9 @@ func TestRenderDepsJSON_EmptyGraph(t *testing.T) {
 
 func TestRenderDepsJSON_NodesSorted(t *testing.T) {
 	nodes := map[string]*DepNode{
-		"ENG-300": {ID: "uuid-300", Identifier: "ENG-300", Title: "Third", State: "Todo"},
-		"ENG-100": {ID: "uuid-100", Identifier: "ENG-100", Title: "First", State: "Todo"},
-		"ENG-200": {ID: "uuid-200", Identifier: "ENG-200", Title: "Second", State: "Todo"},
+		"ENG-300": {Identifier: "ENG-300", Title: "Third", State: "Todo"},
+		"ENG-100": {Identifier: "ENG-100", Title: "First", State: "Todo"},
+		"ENG-200": {Identifier: "ENG-200", Title: "Second", State: "Todo"},
 	}
 	var edges []DepEdge
 
@@ -156,5 +157,24 @@ func TestDepsCmd_HasOutputFlag(t *testing.T) {
 	}
 	if flag.Shorthand != "o" {
 		t.Errorf("expected shorthand 'o', got '%s'", flag.Shorthand)
+	}
+}
+
+func TestWriteTree(t *testing.T) {
+	nodes := map[string]*DepNode{}
+	for _, id := range []string{"A", "B", "C", "D"} {
+		nodes[id] = &DepNode{Identifier: id, State: "Todo", Title: "t" + id}
+	}
+	children := map[string][]string{"A": {"B", "D"}, "B": {"C"}, "D": {"C"}}
+	var b strings.Builder
+	writeTree(&b, "A", nodes, children, map[string]bool{})
+	want := `A [Todo] tA
+├─ B [Todo] tB
+│  └─ C [Todo] tC
+└─ D [Todo] tD
+   └─ C [Todo] (see above)
+`
+	if b.String() != want {
+		t.Errorf("tree:\n%s\nwant:\n%s", b.String(), want)
 	}
 }

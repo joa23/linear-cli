@@ -3,7 +3,7 @@ package service
 import (
 	"fmt"
 
-	"github.com/dominikbraun/graph"
+	"github.com/joa23/linear-cli/internal/depgraph"
 	"github.com/joa23/linear-cli/internal/format"
 	"github.com/joa23/linear-cli/pkg/linear/core"
 )
@@ -29,12 +29,12 @@ type SearchOptions struct {
 	BlockedBy   string // Issue ID that blocks results
 	Blocks      string // Issue ID that results block
 	HasBlockers bool   // Filter to issues with blockers
-	HasDeps     bool   // Filter to issues with dependencies
-	HasCircular bool   // Filter to issues in circular deps
-	MaxDepth    int    // Max dependency depth
+	HasDeps     bool   // Same as HasBlockers: a dependency is an issue that must be done first
+	HasCircular bool   // Issues that block each other in a circle
+	MaxDepth    int    // Issues that start a chain of at most this many links
 }
 
-// Search finds issues and keeps those that match the dependency filters
+// Search finds issues, by the usual filters and by how they block each other
 func (s *SearchService) Search(opts *SearchOptions, verbosity format.Verbosity, outputType format.OutputType) (string, error) {
 	if opts == nil {
 		opts = &SearchOptions{}
@@ -43,246 +43,127 @@ func (s *SearchService) Search(opts *SearchOptions, verbosity format.Verbosity, 
 	if err != nil {
 		return "", err
 	}
-	result, err := s.client.SearchIssues(filters)
+	canMatch, err := s.applyDependencyFilters(opts, filters)
+	if err != nil {
+		return "", fmt.Errorf("failed to apply dependency filters: %w", err)
+	}
+	if !canMatch {
+		return s.formatter.RenderIssueList(nil, verbosity, outputType, nil), nil
+	}
+	return searchIssues(s.client, s.formatter, filters, verbosity, outputType)
+}
+
+// issueSearcher runs an issue search with resolved filters
+type issueSearcher interface {
+	SearchIssues(filters *core.IssueSearchFilters) (*core.IssueSearchResult, error)
+}
+
+func searchIssues(client issueSearcher, formatter *format.Formatter, filters *core.IssueSearchFilters, verbosity format.Verbosity, outputType format.OutputType) (string, error) {
+	result, err := client.SearchIssues(filters)
 	if err != nil {
 		return "", fmt.Errorf("failed to search issues: %w", err)
 	}
-	if opts.needsDependencyFiltering() {
-		result.Issues, err = s.filterByDependencies(result.Issues, opts)
-		if err != nil {
-			return "", fmt.Errorf("failed to apply dependency filters: %w", err)
-		}
-	}
-	return s.formatter.RenderIssueList(result.Issues, verbosity, outputType, &format.Pagination{
+	return formatter.RenderIssueList(result.Issues, verbosity, outputType, &format.Pagination{
 		HasNextPage: result.HasNextPage,
 		EndCursor:   result.EndCursor,
 	}), nil
 }
 
-// needsDependencyFiltering checks if any dependency filters are set
-func (opts *SearchOptions) needsDependencyFiltering() bool {
-	return opts.BlockedBy != "" ||
-		opts.Blocks != "" ||
-		opts.HasBlockers ||
-		opts.HasDeps ||
-		opts.HasCircular ||
-		opts.MaxDepth > 0
-}
+// applyDependencyFilters turns the dependency options into filters that Linear
+// applies itself. So the limit counts matching issues, not checked ones. It
+// returns false if no issue can match.
+func (s *SearchService) applyDependencyFilters(opts *SearchOptions, filters *core.IssueSearchFilters) (bool, error) {
+	filters.Blocked = opts.HasBlockers || opts.HasDeps
 
-// filterByDependencies applies relationship-based filters
-func (s *SearchService) filterByDependencies(issues []core.Issue, opts *SearchOptions) ([]core.Issue, error) {
-	var filtered []core.Issue
-
-	for _, issue := range issues {
-		// Fetch full relations for this issue
-		fullIssue, err := s.client.IssueClient().GetIssueWithRelations(issue.Identifier)
+	var only idSet
+	if opts.BlockedBy != "" {
+		issue, err := s.client.IssueClient().GetIssueWithRelations(opts.BlockedBy)
 		if err != nil {
-			// If we can't fetch relations, skip this issue
-			continue
+			return false, err
 		}
-
-		// Apply filters
-		if opts.BlockedBy != "" {
-			if !s.isBlockedBy(fullIssue, opts.BlockedBy) {
-				continue
-			}
+		only = only.and(blockedIDs(issue))
+	}
+	if opts.Blocks != "" {
+		issue, err := s.client.IssueClient().GetIssueWithRelations(opts.Blocks)
+		if err != nil {
+			return false, err
 		}
-
-		if opts.Blocks != "" {
-			if !s.doesBlock(fullIssue, opts.Blocks) {
-				continue
-			}
+		only = only.and(blockerIDs(issue))
+	}
+	if opts.HasCircular || opts.MaxDepth > 0 {
+		graph, err := s.blockingGraph()
+		if err != nil {
+			return false, err
 		}
-
-		if opts.HasBlockers {
-			if !s.hasAnyBlockers(fullIssue) {
-				continue
-			}
-		}
-
-		if opts.HasDeps {
-			if !s.hasAnyDependencies(fullIssue) {
-				continue
-			}
-		}
-
 		if opts.HasCircular {
-			if !s.hasCircularDep(fullIssue) {
-				continue
+			var inLoop []string
+			for _, loop := range graph.Loops() {
+				inLoop = append(inLoop, loop...)
 			}
+			only = only.and(inLoop)
 		}
-
 		if opts.MaxDepth > 0 {
-			depth := s.getDepChainDepth(fullIssue)
-			if depth > opts.MaxDepth {
-				continue
-			}
+			filters.ExcludeIDs = graph.DeeperThan(opts.MaxDepth)
 		}
-
-		filtered = append(filtered, issue)
 	}
 
-	return filtered, nil
+	if only == nil {
+		return true, nil
+	}
+	for id := range only {
+		filters.IDs = append(filters.IDs, id)
+	}
+	return len(filters.IDs) > 0, nil
 }
 
-// isBlockedBy checks if issue is blocked by the specified blocker
-func (s *SearchService) isBlockedBy(issue *core.IssueWithRelations, blockerID string) bool {
-	for _, rel := range issue.InverseRelations.Nodes {
-		if rel.Type == core.RelationBlocks && rel.Issue != nil && rel.Issue.Identifier == blockerID {
-			return true
-		}
-	}
-	return false
-}
-
-// doesBlock checks if issue blocks the specified issue
-func (s *SearchService) doesBlock(issue *core.IssueWithRelations, blockedID string) bool {
-	for _, rel := range issue.Relations.Nodes {
-		if rel.Type == core.RelationBlocks && rel.RelatedIssue != nil && rel.RelatedIssue.Identifier == blockedID {
-			return true
-		}
-	}
-	return false
-}
-
-// hasAnyBlockers checks if issue has any blocking issues
-func (s *SearchService) hasAnyBlockers(issue *core.IssueWithRelations) bool {
-	for _, rel := range issue.InverseRelations.Nodes {
-		if rel.Type == core.RelationBlocks {
-			return true
-		}
-	}
-	return false
-}
-
-// hasAnyDependencies checks if issue depends on any other issues
-func (s *SearchService) hasAnyDependencies(issue *core.IssueWithRelations) bool {
-	for _, rel := range issue.Relations.Nodes {
-		if rel.Type == core.RelationBlocks {
-			return true
-		}
-	}
-	return false
-}
-
-// hasCircularDep checks if issue is part of a circular dependency chain
-func (s *SearchService) hasCircularDep(issue *core.IssueWithRelations) bool {
-	// Build a graph from this issue's relations
-	nodes := make(map[string]bool)
-	var edges []depEdge
-
-	// Add this issue
-	nodes[issue.Identifier] = true
-
-	// Add outgoing relations (what this blocks)
-	for _, rel := range issue.Relations.Nodes {
-		if rel.Type == core.RelationBlocks && rel.RelatedIssue != nil {
-			nodes[rel.RelatedIssue.Identifier] = true
-			edges = append(edges, depEdge{
-				from: issue.Identifier,
-				to:   rel.RelatedIssue.Identifier,
-			})
-		}
-	}
-
-	// Add incoming relations (what blocks this)
-	for _, rel := range issue.InverseRelations.Nodes {
-		if rel.Type == core.RelationBlocks && rel.Issue != nil {
-			nodes[rel.Issue.Identifier] = true
-			edges = append(edges, depEdge{
-				from: rel.Issue.Identifier,
-				to:   issue.Identifier,
-			})
-		}
-	}
-
-	// Detect cycles using graph library
-	cycles := detectCyclesInGraph(nodes, edges)
-
-	// Check if this issue is in any cycle
-	for _, cycle := range cycles {
-		for _, nodeID := range cycle {
-			if nodeID == issue.Identifier {
-				return true
-			}
-		}
-	}
-
-	return false
-}
-
-// getDepChainDepth calculates the maximum dependency chain depth
-func (s *SearchService) getDepChainDepth(issue *core.IssueWithRelations) int {
-	visited := make(map[string]bool)
-	return s.calculateDepth(issue.Identifier, visited, 0)
-}
-
-// calculateDepth recursively calculates max depth
-func (s *SearchService) calculateDepth(issueID string, visited map[string]bool, currentDepth int) int {
-	if visited[issueID] {
-		return currentDepth
-	}
-	visited[issueID] = true
-
-	// Get issue with relations
-	fullIssue, err := s.client.IssueClient().GetIssueWithRelations(issueID)
+// blockingGraph reads the links between all issues. It covers all teams,
+// because a loop or a chain can cross teams.
+func (s *SearchService) blockingGraph() (depgraph.Graph, error) {
+	linked, err := s.client.IssueClient().ListLinkedIssues("", "")
 	if err != nil {
-		return currentDepth
+		return nil, err
 	}
-
-	maxDepth := currentDepth
-	for _, rel := range fullIssue.Relations.Nodes {
-		if rel.Type == core.RelationBlocks && rel.RelatedIssue != nil {
-			depth := s.calculateDepth(rel.RelatedIssue.Identifier, visited, currentDepth+1)
-			if depth > maxDepth {
-				maxDepth = depth
-			}
+	graph := depgraph.Graph{}
+	for i := range linked {
+		for _, blocked := range blockedIDs(&linked[i]) {
+			graph.Add(linked[i].ID, blocked)
 		}
 	}
-
-	return maxDepth
+	return graph, nil
 }
 
-// depEdge represents a dependency edge
-type depEdge struct {
-	from string
-	to   string
-}
-
-// detectCyclesInGraph detects cycles in a dependency graph
-func detectCyclesInGraph(nodes map[string]bool, edges []depEdge) [][]string {
-	// Build graph using dominikbraun/graph
-	g := graph.New(graph.StringHash, graph.Directed())
-
-	// Add vertices
-	for nodeID := range nodes {
-		_ = g.AddVertex(nodeID)
-	}
-
-	// Add edges
-	for _, e := range edges {
-		_ = g.AddEdge(e.from, e.to)
-	}
-
-	// Detect strongly connected components
-	components, _ := graph.StronglyConnectedComponents(g)
-
-	// Filter to only cycles (components with more than 1 node)
-	var cycles [][]string
-	for _, component := range components {
-		if len(component) > 1 {
-			cycles = append(cycles, component)
-		} else if len(component) == 1 {
-			// Check for self-loop
-			nodeID := component[0]
-			for _, e := range edges {
-				if e.from == nodeID && e.to == nodeID {
-					cycles = append(cycles, []string{nodeID})
-					break
-				}
-			}
+// blockedIDs returns the issues that an issue blocks
+func blockedIDs(issue *core.IssueWithRelations) []string {
+	var ids []string
+	for _, link := range issue.Relations.Nodes {
+		if link.Type == core.RelationBlocks && link.RelatedIssue != nil {
+			ids = append(ids, link.RelatedIssue.ID)
 		}
 	}
+	return ids
+}
 
-	return cycles
+// blockerIDs returns the issues that block an issue
+func blockerIDs(issue *core.IssueWithRelations) []string {
+	var ids []string
+	for _, link := range issue.InverseRelations.Nodes {
+		if link.Type == core.RelationBlocks && link.Issue != nil {
+			ids = append(ids, link.Issue.ID)
+		}
+	}
+	return ids
+}
+
+// idSet is a set of issue IDs; nil means "no restriction yet"
+type idSet map[string]bool
+
+// and keeps only the IDs that are also in the list
+func (set idSet) and(ids []string) idSet {
+	result := make(idSet)
+	for _, id := range ids {
+		if set == nil || set[id] {
+			result[id] = true
+		}
+	}
+	return result
 }

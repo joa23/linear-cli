@@ -7,8 +7,30 @@ import (
 )
 
 // TextRenderer renders Linear resources as ASCII text.
-// This preserves the original token-efficient formatting behavior.
 type TextRenderer struct{}
+
+// writeList writes a header, each item, and how to get the next page. If there
+// are no items it returns the text for an empty list.
+func writeList[T any](title, empty string, items []T, page *Pagination, item func(*T) string) string {
+	if len(items) == 0 {
+		return empty
+	}
+	hasMore := page != nil && page.HasNextPage && page.EndCursor != ""
+	more := ""
+	if hasMore {
+		more = "+"
+	}
+
+	var b strings.Builder
+	b.WriteString(fmtSprintf("%s (%d%s)\n%s\n", title, len(items), more, line(40)))
+	for i := range items {
+		b.WriteString(item(&items[i]))
+	}
+	if hasMore {
+		b.WriteString(fmtSprintf("%s\nMore results: repeat the command with --after %s\n", line(40), page.EndCursor))
+	}
+	return b.String()
+}
 
 // --- Issue Rendering ---
 
@@ -32,44 +54,15 @@ func (r *TextRenderer) RenderIssue(issue *core.Issue, verbosity Verbosity) strin
 }
 
 func (r *TextRenderer) RenderIssueList(issues []core.Issue, verbosity Verbosity, page *Pagination) string {
-	if len(issues) == 0 {
-		return "No issues found."
-	}
-
-	var b strings.Builder
-
-	// Header with range
-	if page != nil {
-		b.WriteString(formatPaginationHeader("ISSUES", page))
-	} else {
-		b.WriteString(fmtSprintf("ISSUES (%d)\n", len(issues)))
-	}
-	b.WriteString(line(40))
-	b.WriteString("\n")
-
-	// Format each issue
-	for _, issue := range issues {
-		b.WriteString(r.RenderIssue(&issue, verbosity))
-		b.WriteString("\n")
-	}
-
-	// Pagination footer
-	if page != nil && page.HasNextPage {
-		b.WriteString(line(40))
-		b.WriteString("\n")
-		b.WriteString("More results available.\n")
-		nextStart := page.Start + page.Limit
-		b.WriteString(fmtSprintf("Next page: linear issues list --start %d --limit %d\n",
-			nextStart, page.Limit))
-	}
-
-	return b.String()
+	return writeList("ISSUES", "No issues found.", issues, page, func(issue *core.Issue) string {
+		return r.RenderIssue(issue, verbosity) + "\n"
+	})
 }
 
 func (r *TextRenderer) issueMinimal(issue *core.Issue) string {
 	// Format: CEN-123 [State] Title
 	state := issue.State.Name
-	return fmtSprintf("%s [%s] %s", issue.Identifier, state, truncate(issue.Title, 60))
+	return fmtSprintf("%s [%s] %s", issue.Identifier, state, Truncate(issue.Title, 60))
 }
 
 func (r *TextRenderer) issueCompact(issue *core.Issue) string {
@@ -155,31 +148,9 @@ func (r *TextRenderer) RenderCycle(cycle *core.Cycle, verbosity Verbosity) strin
 }
 
 func (r *TextRenderer) RenderCycleList(cycles []core.Cycle, verbosity Verbosity, page *Pagination) string {
-	if len(cycles) == 0 {
-		return "No cycles found."
-	}
-
-	var b strings.Builder
-
-	// Header
-	b.WriteString(fmtSprintf("CYCLES (%d)\n", len(cycles)))
-	b.WriteString(line(40))
-	b.WriteString("\n")
-
-	// Format each cycle
-	for _, cycle := range cycles {
-		b.WriteString(r.RenderCycle(&cycle, verbosity))
-		b.WriteString("\n")
-	}
-
-	// Pagination footer
-	if page != nil && page.HasNextPage && page.EndCursor != "" {
-		b.WriteString(line(40))
-		b.WriteString("\n")
-		b.WriteString(fmtSprintf("Next: cursor=%s\n", page.EndCursor))
-	}
-
-	return b.String()
+	return writeList("CYCLES", "No cycles found.", cycles, page, func(cycle *core.Cycle) string {
+		return r.RenderCycle(cycle, verbosity) + "\n"
+	})
 }
 
 func (r *TextRenderer) cycleMinimal(cycle *core.Cycle) string {
@@ -294,31 +265,9 @@ func (r *TextRenderer) RenderProject(project *core.Project, verbosity Verbosity)
 }
 
 func (r *TextRenderer) RenderProjectList(projects []core.Project, verbosity Verbosity, page *Pagination) string {
-	if len(projects) == 0 {
-		return "No projects found."
-	}
-
-	var b strings.Builder
-
-	// Header
-	b.WriteString(fmtSprintf("PROJECTS (%d)\n", len(projects)))
-	b.WriteString(line(40))
-	b.WriteString("\n")
-
-	// Format each project
-	for _, project := range projects {
-		b.WriteString(r.projectCompact(&project))
-		b.WriteString("\n")
-	}
-
-	// Pagination footer
-	if page != nil && page.HasNextPage && page.EndCursor != "" {
-		b.WriteString(line(40))
-		b.WriteString("\n")
-		b.WriteString(fmtSprintf("Next: cursor=%s\n", page.EndCursor))
-	}
-
-	return b.String()
+	return writeList("PROJECTS", "No projects found.", projects, page, func(project *core.Project) string {
+		return r.projectCompact(project) + "\n"
+	})
 }
 
 func (r *TextRenderer) projectFull(project *core.Project) string {
@@ -334,7 +283,7 @@ func (r *TextRenderer) projectFull(project *core.Project) string {
 
 	// Description
 	if project.Description != "" {
-		b.WriteString(fmtSprintf("Description: %s\n", truncate(project.Description, 100)))
+		b.WriteString(fmtSprintf("Description: %s\n", Truncate(project.Description, 100)))
 	}
 
 	// Timestamps
@@ -346,7 +295,7 @@ func (r *TextRenderer) projectFull(project *core.Project) string {
 		b.WriteString("\nCONTENT\n")
 		b.WriteString(line(40))
 		b.WriteString("\n")
-		b.WriteString(truncate(cleanDescription(project.Content), 500))
+		b.WriteString(Truncate(cleanDescription(project.Content), 500))
 		b.WriteString("\n")
 	}
 
@@ -362,7 +311,7 @@ func (r *TextRenderer) projectFull(project *core.Project) string {
 				assignee = "@" + issue.Assignee.Name
 			}
 			b.WriteString(fmtSprintf("  %s [%s] %s (%s)\n",
-				issue.Identifier, issue.State.Name, truncate(issue.Title, 40), assignee))
+				issue.Identifier, issue.State.Name, Truncate(issue.Title, 40), assignee))
 		}
 	}
 
@@ -377,7 +326,7 @@ func (r *TextRenderer) projectCompact(project *core.Project) string {
 
 	// Line 2: Description (if any)
 	if project.Description != "" {
-		b.WriteString(fmtSprintf("  %s\n", truncate(project.Description, 80)))
+		b.WriteString(fmtSprintf("  %s\n", Truncate(project.Description, 80)))
 	}
 
 	// Line 3: Issue count (if available)
@@ -400,24 +349,9 @@ func (r *TextRenderer) RenderTeam(team *core.Team, verbosity Verbosity) string {
 }
 
 func (r *TextRenderer) RenderTeamList(teams []core.Team, verbosity Verbosity) string {
-	if len(teams) == 0 {
-		return "No teams found."
-	}
-
-	var b strings.Builder
-
-	// Header
-	b.WriteString(fmtSprintf("TEAMS (%d)\n", len(teams)))
-	b.WriteString(line(40))
-	b.WriteString("\n")
-
-	// Format each team
-	for _, team := range teams {
-		b.WriteString(r.teamCompact(&team))
-		b.WriteString("\n")
-	}
-
-	return b.String()
+	return writeList("TEAMS", "No teams found.", teams, nil, func(team *core.Team) string {
+		return r.teamCompact(team) + "\n"
+	})
 }
 
 func (r *TextRenderer) teamFull(team *core.Team) string {
@@ -461,7 +395,7 @@ func (r *TextRenderer) teamCompact(team *core.Team) string {
 
 	// Line 2: Description (if any)
 	if team.Description != "" {
-		b.WriteString(fmtSprintf("  %s\n", truncate(team.Description, 80)))
+		b.WriteString(fmtSprintf("  %s\n", Truncate(team.Description, 80)))
 	}
 
 	return b.String()
@@ -477,36 +411,17 @@ func (r *TextRenderer) RenderUser(user *core.User, verbosity Verbosity) string {
 	return r.userFull(user)
 }
 
-func (r *TextRenderer) RenderUserList(users []core.User, verbosity Verbosity) string {
-	if len(users) == 0 {
-		return "No users found."
-	}
-
-	var b strings.Builder
-
-	// Header
-	b.WriteString(fmtSprintf("USERS (%d)\n", len(users)))
-	b.WriteString(line(40))
-	b.WriteString("\n")
-
-	// Format each user
-	for _, user := range users {
-		b.WriteString(r.userCompact(&user))
-		b.WriteString("\n")
-	}
-
-	return b.String()
+func (r *TextRenderer) RenderUserList(users []core.User, verbosity Verbosity, page *Pagination) string {
+	return writeList("USERS", "No users found.", users, page, func(user *core.User) string {
+		return r.userCompact(user) + "\n"
+	})
 }
 
 func (r *TextRenderer) userFull(user *core.User) string {
 	var b strings.Builder
 
 	// Header
-	name := user.Name
-	if user.DisplayName != "" {
-		name = user.DisplayName
-	}
-	b.WriteString(fmtSprintf("%s\n", name))
+	b.WriteString(fmtSprintf("%s\n", userLabel(user)))
 	b.WriteString(line(50))
 	b.WriteString("\n")
 
@@ -543,11 +458,7 @@ func (r *TextRenderer) userCompact(user *core.User) string {
 	var b strings.Builder
 
 	// Line 1: Name and email
-	name := user.Name
-	if user.DisplayName != "" {
-		name = user.DisplayName
-	}
-	b.WriteString(fmtSprintf("%s <%s>\n", name, user.Email))
+	b.WriteString(fmtSprintf("%s <%s>\n", userLabel(user), user.Email))
 
 	// Line 2: Status and teams
 	var meta []string
@@ -584,24 +495,9 @@ func (r *TextRenderer) RenderComment(comment *core.Comment, verbosity Verbosity)
 }
 
 func (r *TextRenderer) RenderCommentList(comments []core.Comment, verbosity Verbosity) string {
-	if len(comments) == 0 {
-		return "No comments found."
-	}
-
-	var b strings.Builder
-
-	// Header
-	b.WriteString(fmtSprintf("COMMENTS (%d)\n", len(comments)))
-	b.WriteString(line(40))
-	b.WriteString("\n")
-
-	// Format each comment
-	for _, comment := range comments {
-		b.WriteString(r.commentCompact(&comment))
-		b.WriteString("\n")
-	}
-
-	return b.String()
+	return writeList("COMMENTS", "No comments found.", comments, nil, func(comment *core.Comment) string {
+		return r.commentCompact(comment) + "\n"
+	})
 }
 
 func (r *TextRenderer) commentFull(comment *core.Comment) string {
@@ -661,21 +557,9 @@ func (r *TextRenderer) RenderAttachment(att *core.Attachment, verbosity Verbosit
 }
 
 func (r *TextRenderer) RenderAttachmentList(atts []core.Attachment, verbosity Verbosity) string {
-	if len(atts) == 0 {
-		return "No attachments found.\n"
-	}
-
-	var b strings.Builder
-	b.WriteString(fmtSprintf("Attachments (%d)\n", len(atts)))
-	b.WriteString(line(40))
-	b.WriteString("\n")
-
-	for _, att := range atts {
-		b.WriteString(r.RenderAttachment(&att, verbosity))
-		b.WriteString("\n")
-	}
-
-	return b.String()
+	return writeList("Attachments", "No attachments found.\n", atts, nil, func(att *core.Attachment) string {
+		return r.RenderAttachment(att, verbosity) + "\n"
+	})
 }
 
 // --- Document Rendering ---
@@ -725,7 +609,7 @@ func (r *TextRenderer) RenderDocument(doc *core.Document, verbosity Verbosity) s
 		if verbosity >= VerbosityFull {
 			b.WriteString(doc.Content)
 		} else {
-			b.WriteString(truncate(doc.Content, documentContentPreviewLen))
+			b.WriteString(Truncate(doc.Content, documentContentPreviewLen))
 		}
 		b.WriteString("\n")
 	}
@@ -734,32 +618,13 @@ func (r *TextRenderer) RenderDocument(doc *core.Document, verbosity Verbosity) s
 }
 
 func (r *TextRenderer) RenderDocumentList(docs []core.Document, verbosity Verbosity, page *Pagination) string {
-	if len(docs) == 0 {
-		return "No documents found.\n"
-	}
-
-	var b strings.Builder
-	b.WriteString(fmtSprintf("DOCUMENTS (%d)\n", len(docs)))
-	b.WriteString(line(40))
-	b.WriteString("\n")
-
-	for _, doc := range docs {
+	return writeList("DOCUMENTS", "No documents found.\n", docs, page, func(doc *core.Document) string {
 		if verbosity >= VerbosityDetailed {
-			b.WriteString(r.RenderDocument(&doc, verbosity))
-			b.WriteString("\n")
-			continue
+			return r.RenderDocument(doc, verbosity) + "\n"
 		}
-		b.WriteString(fmtSprintf("%s  %s  [%s]  %s\n",
-			documentShortRef(&doc), doc.Title, documentParentLabel(&doc), formatDate(doc.UpdatedAt)))
-	}
-
-	if page != nil && page.HasNextPage && page.EndCursor != "" {
-		b.WriteString(line(40))
-		b.WriteString("\n")
-		b.WriteString(fmtSprintf("Next: cursor=%s\n", page.EndCursor))
-	}
-
-	return b.String()
+		return fmtSprintf("%s  %s  [%s]  %s\n",
+			documentShortRef(doc), doc.Title, documentParentLabel(doc), formatDate(doc.UpdatedAt))
+	})
 }
 
 // documentParentLabel describes the document's parent: project, issue, or team.
@@ -802,7 +667,7 @@ func (r *TextRenderer) commentCompact(comment *core.Comment) string {
 	b.WriteString(fmtSprintf("@%s (%s):\n", comment.User.Name, formatDate(comment.CreatedAt)))
 
 	// Line 2: Body (truncated)
-	body := truncate(cleanDescription(comment.Body), 150)
+	body := Truncate(cleanDescription(comment.Body), 150)
 	b.WriteString(fmtSprintf("  %s\n", body))
 
 	return b.String()

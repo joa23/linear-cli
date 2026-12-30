@@ -210,6 +210,12 @@ linear_get_project(correctProject.id)`),
 // Why: Users need to discover available projects. This method provides
 // a complete list with optional limiting for performance.
 func (pc *Client) ListAllProjects(limit int) ([]core.Project, error) {
+	return pc.SearchProjects("", limit)
+}
+
+// SearchProjects lists projects whose name contains a text, ignoring upper and
+// lower case. An empty text matches all projects.
+func (pc *Client) SearchProjects(name string, limit int) ([]core.Project, error) {
 	// Default limit if not specified
 	// Why: Without a limit, the query could return too many results.
 	// 50 is a reasonable default balancing completeness with performance.
@@ -218,8 +224,8 @@ func (pc *Client) ListAllProjects(limit int) ([]core.Project, error) {
 	}
 	
 	const query = `
-		query ListProjects($first: Int) {
-			projects(first: $first) {
+		query ListProjects($first: Int, $filter: ProjectFilter) {
+			projects(first: $first, filter: $filter) {
 				nodes {
 					id
 					name
@@ -235,6 +241,9 @@ func (pc *Client) ListAllProjects(limit int) ([]core.Project, error) {
 
 	variables := map[string]interface{}{
 		"first": limit,
+	}
+	if name != "" {
+		variables["filter"] = map[string]interface{}{"name": map[string]interface{}{"containsIgnoreCase": name}}
 	}
 
 	var response struct {

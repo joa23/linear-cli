@@ -34,7 +34,7 @@ func (r *recordingIssues) Update(_ string, in *service.UpdateIssueInput) (string
 	r.updated = in
 	return "", nil
 }
-func (r *recordingIssues) SearchWithOutput(f *service.SearchFilters, _ format.Verbosity, _ format.OutputType) (string, error) {
+func (r *recordingIssues) Search(f *service.SearchFilters, _ format.Verbosity, _ format.OutputType) (string, error) {
 	r.searched = f
 	return "", nil
 }

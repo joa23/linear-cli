@@ -31,38 +31,17 @@ func NewCycleService(client CycleClientOperations, formatter *format.Formatter) 
 
 // CycleFilters represents filters for searching cycles
 type CycleFilters struct {
+	Name     string // Part of the name, or the number
 	TeamID   string
 	IsActive *bool
 	IsFuture *bool
 	IsPast   *bool
 	Limit    int
 	After    string
-	Format   format.Format
 }
 
-// Get retrieves a single cycle by ID, number, or name (legacy method)
-func (s *CycleService) Get(cycleIDOrNumber string, teamID string, outputFormat format.Format) (string, error) {
-	// Resolve cycle identifier (number/name/UUID) to UUID
-	// teamID is optional - if empty, cycleIDOrNumber must be a UUID
-	resolvedID := cycleIDOrNumber
-	if teamID != "" {
-		var err error
-		resolvedID, err = s.client.ResolveCycleIdentifier(cycleIDOrNumber, teamID)
-		if err != nil {
-			return "", fmt.Errorf("failed to resolve cycle '%s': %w", cycleIDOrNumber, err)
-		}
-	}
-
-	cycle, err := s.client.CycleClient().GetCycle(resolvedID)
-	if err != nil {
-		return "", fmt.Errorf("failed to get cycle %s: %w", cycleIDOrNumber, err)
-	}
-
-	return s.formatter.Cycle(cycle, outputFormat), nil
-}
-
-// GetWithOutput retrieves a single cycle with new renderer architecture
-func (s *CycleService) GetWithOutput(cycleIDOrNumber string, teamID string, verbosity format.Verbosity, outputType format.OutputType) (string, error) {
+// Get retrieves a single cycle
+func (s *CycleService) Get(cycleIDOrNumber string, teamID string, verbosity format.Verbosity, outputType format.OutputType) (string, error) {
 	// Resolve cycle identifier (number/name/UUID) to UUID
 	// teamID is optional - if empty, cycleIDOrNumber must be a UUID
 	resolvedID := cycleIDOrNumber
@@ -82,8 +61,8 @@ func (s *CycleService) GetWithOutput(cycleIDOrNumber string, teamID string, verb
 	return s.formatter.RenderCycle(cycle, verbosity, outputType), nil
 }
 
-// Search searches for cycles with the given filters (legacy method)
-func (s *CycleService) Search(filters *CycleFilters) (string, error) {
+// Search searches for cycles
+func (s *CycleService) Search(filters *CycleFilters, verbosity format.Verbosity, outputType format.OutputType) (string, error) {
 	if filters == nil {
 		filters = &CycleFilters{}
 	}
@@ -92,18 +71,15 @@ func (s *CycleService) Search(filters *CycleFilters) (string, error) {
 	if filters.Limit <= 0 {
 		filters.Limit = 10
 	}
-	if filters.Format == "" {
-		filters.Format = format.Compact
-	}
 
 	// Build Linear API filter
 	linearFilters := &core.CycleFilter{
+		Name:     filters.Name,
 		Limit:    filters.Limit,
 		After:    filters.After,
 		IsActive: filters.IsActive,
 		IsFuture: filters.IsFuture,
 		IsPast:   filters.IsPast,
-		Format:   core.ResponseFormat(filters.Format),
 	}
 
 	// Resolve team identifier if provided
@@ -122,50 +98,6 @@ func (s *CycleService) Search(filters *CycleFilters) (string, error) {
 	}
 
 	// Format output
-	pagination := &format.Pagination{
-		HasNextPage: result.HasNextPage,
-		EndCursor:   result.EndCursor,
-	}
-
-	return s.formatter.CycleList(result.Cycles, filters.Format, pagination), nil
-}
-
-// SearchWithOutput searches for cycles with new renderer architecture
-func (s *CycleService) SearchWithOutput(filters *CycleFilters, verbosity format.Verbosity, outputType format.OutputType) (string, error) {
-	if filters == nil {
-		filters = &CycleFilters{}
-	}
-
-	// Set defaults
-	if filters.Limit <= 0 {
-		filters.Limit = 10
-	}
-
-	// Build Linear API filter
-	linearFilters := &core.CycleFilter{
-		Limit:    filters.Limit,
-		After:    filters.After,
-		IsActive: filters.IsActive,
-		IsFuture: filters.IsFuture,
-		IsPast:   filters.IsPast,
-	}
-
-	// Resolve team identifier if provided
-	if filters.TeamID != "" {
-		teamID, err := s.client.ResolveTeamIdentifier(filters.TeamID)
-		if err != nil {
-			return "", fmt.Errorf("failed to resolve team '%s': %w", filters.TeamID, err)
-		}
-		linearFilters.TeamID = teamID
-	}
-
-	// Execute search
-	result, err := s.client.ListCycles(linearFilters)
-	if err != nil {
-		return "", fmt.Errorf("failed to search cycles: %w", err)
-	}
-
-	// Format output with new renderer
 	pagination := &format.Pagination{
 		HasNextPage: result.HasNextPage,
 		EndCursor:   result.EndCursor,
@@ -214,7 +146,7 @@ func (s *CycleService) Create(input *CreateCycleInput) (string, error) {
 		return "", fmt.Errorf("failed to create cycle: %w", err)
 	}
 
-	return s.formatter.Cycle(cycle, format.Full), nil
+	return s.formatter.RenderCycle(cycle, format.VerbosityFull, format.OutputText), nil
 }
 
 // AnalyzeInput represents input for cycle analysis
@@ -225,9 +157,8 @@ type AnalyzeInput struct {
 	IncludeRecommendation bool
 }
 
-// AnalyzeWithOutput reports how much a team, or one person, finishes per cycle.
-// The report is always text: there is no JSON form of it yet.
-func (s *CycleService) AnalyzeWithOutput(input *AnalyzeInput, _ format.Verbosity, _ format.OutputType) (string, error) {
+// Analyze reports how much a team, or one person, finishes per cycle.
+func (s *CycleService) Analyze(input *AnalyzeInput, _ format.Verbosity, outputType format.OutputType) (string, error) {
 	if input.TeamID == "" {
 		return "", fmt.Errorf("teamId is required")
 	}
@@ -247,11 +178,11 @@ func (s *CycleService) AnalyzeWithOutput(input *AnalyzeInput, _ format.Verbosity
 		return "", err
 	}
 	if len(past) == 0 {
-		return "No completed cycles found for analysis.", nil
+		return s.noAnalysis("No completed cycles found for analysis.", input, outputType), nil
 	}
 	loaded := s.loadCycles(past)
 	if len(loaded) == 0 {
-		return "No cycle data available for analysis.", nil
+		return s.noAnalysis("No cycle data available for analysis.", input, outputType), nil
 	}
 
 	teamName := input.TeamID
@@ -274,7 +205,15 @@ func (s *CycleService) AnalyzeWithOutput(input *AnalyzeInput, _ format.Verbosity
 	}
 
 	analysis := cycles.AnalyzeMultipleCycles(loaded, issuesByCycle)
-	return s.formatter.CycleAnalysis(analysis, teamName, assigneeName, input.IncludeRecommendation), nil
+	return s.formatter.RenderCycleAnalysis(analysis, teamName, assigneeName, input.IncludeRecommendation, outputType), nil
+}
+
+// noAnalysis reports that there is nothing to analyze; as JSON, zero cycles
+func (s *CycleService) noAnalysis(message string, input *AnalyzeInput, outputType format.OutputType) string {
+	if !outputType.IsJSON() {
+		return message
+	}
+	return s.formatter.RenderCycleAnalysis(&cycles.CycleAnalysis{}, input.TeamID, input.AssigneeID, false, outputType)
 }
 
 // pastCycles lists the most recent finished cycles of a team

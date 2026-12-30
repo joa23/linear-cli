@@ -123,289 +123,85 @@ func (tc *Client) GetViewer() (*core.User, error) {
 	return &response.Viewer, nil
 }
 
-// ListUsers retrieves users based on the provided filter
-// Why: Users need to discover team members, find assignees, and understand
-// organizational structure. Filters allow focusing on specific subsets.
+// ListUsers is ListUsersWithPagination without the paging information
 func (tc *Client) ListUsers(filter *core.UserFilter) ([]core.User, error) {
-	// Set default pagination if not specified
+	result, err := tc.ListUsersWithPagination(filter)
+	if err != nil {
+		return nil, err
+	}
+	return result.Users, nil
+}
+
+// ListUsersWithPagination lists the users of the workspace, or of one team
+func (tc *Client) ListUsersWithPagination(filter *core.UserFilter) (*core.ListUsersResult, error) {
 	if filter == nil {
 		filter = &core.UserFilter{}
 	}
-	if filter.First == 0 {
-		filter.First = 10 // Reduced from 50 to minimize token usage
+	first := filter.First
+	if first == 0 {
+		first = 10 // small by default, to save tokens
 	}
-
-	// Build the query based on filter options
-	var query string
-	variables := make(map[string]interface{})
-
-	if filter.TeamID != "" {
-		// Query users within a specific team
-		query = `
-			query GetTeamMembers($teamId: String!, $first: Int!, $after: String) {
-				team(id: $teamId) {
-					members(first: $first, after: $after) {
-						nodes {
-							id
-							name
-							displayName
-							email
-							avatarUrl
-							app
-							active
-							admin
-							createdAt
-						}
-					}
-				}
-			}
-		`
-		variables["teamId"] = filter.TeamID
-		variables["first"] = filter.First
-		if filter.After != "" {
-			variables["after"] = filter.After
-		}
-
-		var response struct {
-			Team struct {
-				Members struct {
-					Nodes []core.User `json:"nodes"`
-				} `json:"members"`
-			} `json:"team"`
-		}
-
-		err := tc.base.ExecuteRequest(query, variables, &response)
-		if err != nil {
-			return nil, fmt.Errorf("failed to list team members: %w", err)
-		}
-
-		// Apply active filter if specified
-		if filter.ActiveOnly != nil && *filter.ActiveOnly {
-			activeUsers := make([]core.User, 0)
-			for _, user := range response.Team.Members.Nodes {
-				if user.Active {
-					activeUsers = append(activeUsers, user)
-				}
-			}
-			return activeUsers, nil
-		}
-
-		return response.Team.Members.Nodes, nil
-	}
-
-	// Query all users in the workspace
-	if filter.ActiveOnly != nil && *filter.ActiveOnly {
-		query = `
-			query GetActiveUsers($first: Int!, $after: String) {
-				users(first: $first, after: $after, filter: { active: { eq: true } }) {
-					nodes {
-						id
-						name
-						displayName
-						email
-						avatarUrl
-						app
-						active
-						admin
-						createdAt
-					}
-				}
-			}
-		`
-	} else {
-		query = `
-			query GetAllUsers($first: Int!, $after: String) {
-				users(first: $first, after: $after) {
-					nodes {
-						id
-						name
-						displayName
-						email
-						avatarUrl
-						app
-						active
-						admin
-						createdAt
-					}
-				}
-			}
-		`
-	}
-
-	variables["first"] = filter.First
+	variables := map[string]interface{}{"first": first}
 	if filter.After != "" {
 		variables["after"] = filter.After
 	}
-
-	var response struct {
-		Users struct {
-			Nodes []core.User `json:"nodes"`
-		} `json:"users"`
+	if conditions := userConditions(filter); len(conditions) > 0 {
+		variables["filter"] = conditions
 	}
 
-	err := tc.base.ExecuteRequest(query, variables, &response)
-	if err != nil {
+	const users = `(first: $first, after: $after, filter: $filter) {
+		nodes { id name displayName email avatarUrl app active admin createdAt }
+		pageInfo { hasNextPage endCursor }
+	}`
+	type page struct {
+		Nodes    []core.User `json:"nodes"`
+		PageInfo struct {
+			HasNextPage bool   `json:"hasNextPage"`
+			EndCursor   string `json:"endCursor"`
+		} `json:"pageInfo"`
+	}
+	var response struct {
+		Users page `json:"users"`
+		Team  struct {
+			Members page `json:"members"`
+		} `json:"team"`
+	}
+
+	query := `query ListUsers($first: Int!, $after: String, $filter: UserFilter) { users` + users + ` }`
+	if filter.TeamID != "" {
+		query = `query ListTeamMembers($teamId: String!, $first: Int!, $after: String, $filter: UserFilter) { team(id: $teamId) { members` + users + ` } }`
+		variables["teamId"] = filter.TeamID
+	}
+	if err := tc.base.ExecuteRequest(query, variables, &response); err != nil {
 		return nil, fmt.Errorf("failed to list users: %w", err)
 	}
 
-	return response.Users.Nodes, nil
+	result := response.Users
+	if filter.TeamID != "" {
+		result = response.Team.Members
+	}
+	return &core.ListUsersResult{
+		Users:       result.Nodes,
+		HasNextPage: result.PageInfo.HasNextPage,
+		EndCursor:   result.PageInfo.EndCursor,
+	}, nil
 }
 
-// ListUsersWithPagination retrieves users with pagination information
-// Why: Large organizations may have many users, requiring pagination to
-// efficiently retrieve and display user lists.
-func (tc *Client) ListUsersWithPagination(filter *core.UserFilter) (*core.ListUsersResult, error) {
-	// Set default pagination if not specified
-	if filter == nil {
-		filter = &core.UserFilter{}
-	}
-	if filter.First == 0 {
-		filter.First = 10 // Reduced from 50 to minimize token usage
-	}
-
-	// Build the query based on filter options
-	var query string
-	variables := make(map[string]interface{})
-
-	if filter.TeamID != "" {
-		// Query users within a specific team with pagination
-		query = `
-			query GetTeamMembersWithPagination($teamId: String!, $first: Int!, $after: String) {
-				team(id: $teamId) {
-					members(first: $first, after: $after) {
-						nodes {
-							id
-							name
-							displayName
-							email
-							avatarUrl
-							app
-							active
-							admin
-							createdAt
-						}
-						pageInfo {
-							hasNextPage
-							endCursor
-						}
-					}
-				}
-			}
-		`
-		variables["teamId"] = filter.TeamID
-		variables["first"] = filter.First
-		if filter.After != "" {
-			variables["after"] = filter.After
-		}
-
-		var response struct {
-			Team struct {
-				Members struct {
-					Nodes    []core.User `json:"nodes"`
-					PageInfo struct {
-						HasNextPage bool   `json:"hasNextPage"`
-						EndCursor   string `json:"endCursor"`
-					} `json:"pageInfo"`
-				} `json:"members"`
-			} `json:"team"`
-		}
-
-		err := tc.base.ExecuteRequest(query, variables, &response)
-		if err != nil {
-			return nil, fmt.Errorf("failed to list team members with pagination: %w", err)
-		}
-
-		// Apply active filter if specified
-		users := response.Team.Members.Nodes
-		if filter.ActiveOnly != nil && *filter.ActiveOnly {
-			activeUsers := make([]core.User, 0)
-			for _, user := range users {
-				if user.Active {
-					activeUsers = append(activeUsers, user)
-				}
-			}
-			users = activeUsers
-		}
-
-		return &core.ListUsersResult{
-			Users:       users,
-			HasNextPage: response.Team.Members.PageInfo.HasNextPage,
-			EndCursor:   response.Team.Members.PageInfo.EndCursor,
-		}, nil
-	}
-
-	// Query all users in the workspace with pagination
+// userConditions converts our filter to Linear's UserFilter
+func userConditions(filter *core.UserFilter) map[string]interface{} {
+	conditions := make(map[string]interface{})
 	if filter.ActiveOnly != nil && *filter.ActiveOnly {
-		query = `
-			query GetActiveUsersWithPagination($first: Int!, $after: String) {
-				users(first: $first, after: $after, filter: { active: { eq: true } }) {
-					nodes {
-						id
-						name
-						displayName
-						email
-						avatarUrl
-						app
-						active
-						admin
-						createdAt
-					}
-					pageInfo {
-						hasNextPage
-						endCursor
-					}
-				}
-			}
-		`
-	} else {
-		query = `
-			query GetAllUsersWithPagination($first: Int!, $after: String) {
-				users(first: $first, after: $after) {
-					nodes {
-						id
-						name
-						displayName
-						email
-						avatarUrl
-						app
-						active
-						admin
-						createdAt
-					}
-					pageInfo {
-						hasNextPage
-						endCursor
-					}
-				}
-			}
-		`
+		conditions["active"] = map[string]interface{}{"eq": true}
 	}
-
-	variables["first"] = filter.First
-	if filter.After != "" {
-		variables["after"] = filter.After
+	if filter.Name != "" {
+		contains := map[string]interface{}{"containsIgnoreCase": filter.Name}
+		conditions["or"] = []interface{}{
+			map[string]interface{}{"name": contains},
+			map[string]interface{}{"displayName": contains},
+			map[string]interface{}{"email": contains},
+		}
 	}
-
-	var response struct {
-		Users struct {
-			Nodes    []core.User `json:"nodes"`
-			PageInfo struct {
-				HasNextPage bool   `json:"hasNextPage"`
-				EndCursor   string `json:"endCursor"`
-			} `json:"pageInfo"`
-		} `json:"users"`
-	}
-
-	err := tc.base.ExecuteRequest(query, variables, &response)
-	if err != nil {
-		return nil, fmt.Errorf("failed to list users with pagination: %w", err)
-	}
-
-	return &core.ListUsersResult{
-		Users:       response.Users.Nodes,
-		HasNextPage: response.Users.PageInfo.HasNextPage,
-		EndCursor:   response.Users.PageInfo.EndCursor,
-	}, nil
+	return conditions
 }
 
 // GetUser retrieves a specific user by ID with optional team memberships and preferences

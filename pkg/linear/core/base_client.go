@@ -72,7 +72,10 @@ func (bc *BaseClient) GetToken() (string, error) {
 // makeRequestWithRetry sends a request and tries again, with growing waits, on
 // dropped connections, rate limits and server errors. It replaces a refused
 // token once. The caller must handle any other status code.
-func (bc *BaseClient) makeRequestWithRetry(req *http.Request) (*http.Response, error) {
+//
+// A change (mutation) is not sent again after a dropped connection or a server
+// error: Linear may have saved it, and a repeat could create a duplicate.
+func (bc *BaseClient) makeRequestWithRetry(req *http.Request, isChange bool) (*http.Response, error) {
 	// A request body can be read only once, so keep a copy for each attempt
 	var body []byte
 	if req.Body != nil {
@@ -97,9 +100,14 @@ func (bc *BaseClient) makeRequestWithRetry(req *http.Request) (*http.Response, e
 
 		resp, err := bc.HTTPClient.Do(req)
 		if err != nil {
-			if attempt < maxRetries && isTemporary(err) {
-				sleep(backoff(attempt))
-				continue
+			if isTemporary(err) {
+				if isChange {
+					return nil, &UncertainChangeError{Err: err}
+				}
+				if attempt < maxRetries {
+					sleep(backoff(attempt))
+					continue
+				}
 			}
 			return nil, fmt.Errorf("network error: %w", err)
 		}
@@ -113,6 +121,11 @@ func (bc *BaseClient) makeRequestWithRetry(req *http.Request) (*http.Response, e
 			continue
 		}
 
+		if isChange && resp.StatusCode >= http.StatusInternalServerError {
+			_ = resp.Body.Close()
+			return nil, &UncertainChangeError{Err: fmt.Errorf("server error %d", resp.StatusCode)}
+		}
+
 		wait, retry := retryWait(resp, attempt)
 		if !retry || attempt >= maxRetries {
 			return resp, nil
@@ -120,6 +133,11 @@ func (bc *BaseClient) makeRequestWithRetry(req *http.Request) (*http.Response, e
 		_ = resp.Body.Close()
 		sleep(wait)
 	}
+}
+
+// isMutation reports whether a GraphQL request changes data
+func isMutation(query string) bool {
+	return strings.HasPrefix(strings.TrimSpace(query), "mutation")
 }
 
 // replaceToken gets a new token after Linear refused the current one
@@ -206,7 +224,7 @@ func (bc *BaseClient) ExecuteRequest(query string, variables map[string]interfac
 	// Execute the request with retry logic
 	// Why: We delegate to our retry-aware method to handle transient
 	// failures gracefully without failing the entire operation.
-	resp, err := bc.makeRequestWithRetry(req)
+	resp, err := bc.makeRequestWithRetry(req, isMutation(query))
 	if err != nil {
 		return fmt.Errorf("failed to execute request: %w", err)
 	}

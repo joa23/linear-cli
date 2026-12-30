@@ -37,7 +37,7 @@ tracked resources you want as sidebar cards.`,
 }
 
 func newAttachmentsListCmd() *cobra.Command {
-	var formatStr, outputType string
+	var out outputFlags
 
 	cmd := &cobra.Command{
 		Use:   "list <issue-id>",
@@ -53,44 +53,21 @@ func newAttachmentsListCmd() *cobra.Command {
   linear attachments list TEC-123 --format full`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			issueID := args[0]
-			deps, err := getDeps(cmd)
-			if err != nil {
-				return err
-			}
-
-			verbosity, err := format.ParseVerbosity(formatStr)
-			if err != nil {
-				return err
-			}
-			output, err := format.ParseOutputType(outputType)
-			if err != nil {
-				return err
-			}
-
-			result, err := deps.Attachments.List(issueID, verbosity, output)
-			if err != nil {
-				return err
-			}
-
-			fmt.Println(result)
-			return nil
+			return out.show(cmd, func(deps *Dependencies, verbosity format.Verbosity, output format.OutputType) (string, error) {
+				return deps.Attachments.List(args[0], verbosity, output)
+			})
 		},
 	}
 
-	cmd.Flags().StringVarP(&formatStr, "format", "f", "compact", "Verbosity: minimal|compact|full")
-	cmd.Flags().StringVarP(&outputType, "output", "o", "text", "Output: text|json")
+	out.register(cmd, "compact")
 
 	return cmd
 }
 
 func newAttachmentsCreateCmd() *cobra.Command {
 	var (
-		url        string
-		filePath   string
-		title      string
-		subtitle   string
-		outputType string
+		params service.AttachmentCreateParams
+		out    outputFlags
 	)
 
 	cmd := &cobra.Command{
@@ -120,51 +97,26 @@ use 'issues create --attach' or 'issues comment --attach' instead.`,
   linear attachments create TEC-123 --url "https://figma.com/..." --title "Mockup v2" --subtitle "Login redesign"`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			issueID := args[0]
-			deps, err := getDeps(cmd)
-			if err != nil {
-				return err
-			}
-
-			output, err := format.ParseOutputType(outputType)
-			if err != nil {
-				return err
-			}
-
-			params := &service.AttachmentCreateParams{
-				IssueID:    issueID,
-				URL:        url,
-				FilePath:   filePath,
-				Title:      title,
-				Subtitle:   subtitle,
-				Verbosity:  format.VerbosityCompact,
-				OutputType: output,
-			}
-
-			result, err := deps.Attachments.Create(params)
-			if err != nil {
-				return err
-			}
-
-			fmt.Println(result)
-			return nil
+			return out.show(cmd, func(deps *Dependencies, _ format.Verbosity, output format.OutputType) (string, error) {
+				params.IssueID, params.Verbosity, params.OutputType = args[0], format.VerbosityCompact, output
+				return deps.Attachments.Create(&params)
+			})
 		},
 	}
 
-	cmd.Flags().StringVar(&url, "url", "", "URL to attach (mutually exclusive with --file)")
-	cmd.Flags().StringVar(&filePath, "file", "", "Local file to upload and attach (mutually exclusive with --url)")
-	cmd.Flags().StringVar(&title, "title", "", "Attachment title (required for --url; defaults to filename for --file)")
-	cmd.Flags().StringVar(&subtitle, "subtitle", "", "Attachment subtitle")
-	cmd.Flags().StringVarP(&outputType, "output", "o", "text", "Output: text|json")
+	cmd.Flags().StringVar(&params.URL, "url", "", "URL to attach (mutually exclusive with --file)")
+	cmd.Flags().StringVar(&params.FilePath, "file", "", "Local file to upload and attach (mutually exclusive with --url)")
+	cmd.Flags().StringVar(&params.Title, "title", "", "Attachment title (required for --url; defaults to filename for --file)")
+	cmd.Flags().StringVar(&params.Subtitle, "subtitle", "", "Attachment subtitle")
+	out.registerOutput(cmd)
 
 	return cmd
 }
 
 func newAttachmentsUpdateCmd() *cobra.Command {
 	var (
-		title      string
-		subtitle   string
-		outputType string
+		params service.AttachmentUpdateParams
+		out    outputFlags
 	)
 
 	cmd := &cobra.Command{
@@ -178,38 +130,16 @@ func newAttachmentsUpdateCmd() *cobra.Command {
   linear attachments update <uuid> --title "New title" --subtitle "New subtitle"`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			attachmentID := args[0]
-			deps, err := getDeps(cmd)
-			if err != nil {
-				return err
-			}
-
-			output, err := format.ParseOutputType(outputType)
-			if err != nil {
-				return err
-			}
-
-			params := &service.AttachmentUpdateParams{
-				Title:      title,
-				Subtitle:   subtitle,
-				Verbosity:  format.VerbosityCompact,
-				OutputType: output,
-			}
-
-			result, err := deps.Attachments.Update(attachmentID, params)
-			if err != nil {
-				return err
-			}
-
-			fmt.Println(result)
-			return nil
+			return out.show(cmd, func(deps *Dependencies, _ format.Verbosity, output format.OutputType) (string, error) {
+				params.Verbosity, params.OutputType = format.VerbosityCompact, output
+				return deps.Attachments.Update(args[0], &params)
+			})
 		},
 	}
 
-	cmd.Flags().StringVar(&title, "title", "", "New title (required)")
-	cmd.Flags().StringVar(&subtitle, "subtitle", "", "New subtitle")
-	cmd.Flags().StringVarP(&outputType, "output", "o", "text", "Output: text|json")
-	cmd.MarkFlagRequired("title")
+	cmd.Flags().StringVar(&params.Title, "title", "", "New title (required)")
+	cmd.Flags().StringVar(&params.Subtitle, "subtitle", "", "New subtitle")
+	out.registerOutput(cmd)
 
 	return cmd
 }

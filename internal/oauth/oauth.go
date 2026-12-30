@@ -91,7 +91,7 @@ func (h *Handler) GetAuthorizationURL(redirectURI, state string) string {
 		"state":         []string{state},
 		"scope":         []string{"read write"},
 	}
-	
+
 	return linearAuthURL + "?" + params.Encode()
 }
 
@@ -125,7 +125,7 @@ func (h *Handler) HandleCallback(port, expectedState string) (string, error) {
 	codeChan := make(chan string, 1)
 	errChan := make(chan error, 1)
 	stateChan := make(chan string, 1)
-	
+
 	// Create HTTP server to handle callback
 	mux := http.NewServeMux()
 	mux.HandleFunc("/oauth-callback", func(w http.ResponseWriter, r *http.Request) {
@@ -134,23 +134,23 @@ func (h *Handler) HandleCallback(port, expectedState string) (string, error) {
 		code := query.Get("code")
 		state := query.Get("state")
 		errorParam := query.Get("error")
-		
+
 		if errorParam != "" {
 			errChan <- fmt.Errorf("OAuth error: %s", errorParam)
 			http.Error(w, "Authorization failed", http.StatusBadRequest)
 			return
 		}
-		
+
 		if code == "" {
 			errChan <- fmt.Errorf("no authorization code received")
 			http.Error(w, "No authorization code", http.StatusBadRequest)
 			return
 		}
-		
+
 		// Send code and state to channels
 		codeChan <- code
 		stateChan <- state
-		
+
 		// Send success response
 		w.Header().Set("Content-Type", "text/html")
 		w.WriteHeader(http.StatusOK)
@@ -163,27 +163,27 @@ func (h *Handler) HandleCallback(port, expectedState string) (string, error) {
 			</html>
 		`))
 	})
-	
+
 	// Start server
 	server := &http.Server{
 		Addr:    ":" + port,
 		Handler: mux,
 	}
-	
+
 	go func() {
 		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			errChan <- fmt.Errorf("failed to start callback server: %w", err)
 		}
 	}()
-	
+
 	// Wait for callback or timeout
 	var code, state string
 	timeout := time.After(5 * time.Minute) // 5 minute timeout
-	
+
 	select {
 	case code = <-codeChan:
 		state = <-stateChan
-		
+
 		// Verify state parameter
 		if state != expectedState {
 			return "", fmt.Errorf("state parameter mismatch")
@@ -200,11 +200,11 @@ func (h *Handler) HandleCallback(port, expectedState string) (string, error) {
 
 		// Return just access token for backward compatibility
 		return tokenResp.AccessToken, nil
-		
+
 	case err := <-errChan:
 		server.Close()
 		return "", err
-		
+
 	case <-timeout:
 		server.Close()
 		return "", fmt.Errorf("OAuth flow timed out")

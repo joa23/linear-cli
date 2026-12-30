@@ -18,7 +18,7 @@ type Renderer interface {
 	RenderCycleList(cycles []core.Cycle, verbosity Verbosity, page *Pagination) string
 	RenderProjectList(projects []core.Project, verbosity Verbosity, page *Pagination) string
 	RenderTeamList(teams []core.Team, verbosity Verbosity) string
-	RenderUserList(users []core.User, verbosity Verbosity) string
+	RenderUserList(users []core.User, verbosity Verbosity, page *Pagination) string
 	RenderCommentList(comments []core.Comment, verbosity Verbosity) string
 
 	// Attachment rendering

@@ -128,7 +128,7 @@ linear search --blocks ENG-100
 # Find circular dependencies
 linear search --has-circular-deps --team ENG
 
-# Find complex dependency chains
+# Leave out issues that hold up a long chain of other issues
 linear search --max-depth 5 --team ENG
 ```
 

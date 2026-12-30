@@ -144,3 +144,15 @@ func GetRetryAfter(err error) time.Duration {
 }
 
 // Helper functions for validation
+
+// UncertainChangeError means that the connection or the server failed during a
+// change, so nobody knows whether Linear saved it. It is not sent again.
+type UncertainChangeError struct {
+	Err error
+}
+
+func (e *UncertainChangeError) Error() string {
+	return fmt.Sprintf("the change may have been saved, check in Linear before you repeat it: %v", e.Err)
+}
+
+func (e *UncertainChangeError) Unwrap() error { return e.Err }

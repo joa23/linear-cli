@@ -7,8 +7,8 @@ import (
 
 // IssueServiceInterface defines the contract for issue operations
 type IssueServiceInterface interface {
-	GetWithOutput(identifier string, verbosity format.Verbosity, outputType format.OutputType) (string, error)
-	SearchWithOutput(filters *SearchFilters, verbosity format.Verbosity, outputType format.OutputType) (string, error)
+	Get(identifier string, verbosity format.Verbosity, outputType format.OutputType) (string, error)
+	Search(filters *SearchFilters, verbosity format.Verbosity, outputType format.OutputType) (string, error)
 	Create(input *CreateIssueInput, outputType format.OutputType) (string, error)
 	Update(identifier string, input *UpdateIssueInput) (string, error)
 	SetOwnership(identifier string, assignee, delegate *string, outputType format.OutputType) (string, error)
@@ -19,21 +19,18 @@ type IssueServiceInterface interface {
 
 // CycleServiceInterface defines the contract for cycle operations
 type CycleServiceInterface interface {
-	Get(cycleIDOrNumber string, teamID string, outputFormat format.Format) (string, error)
-	GetWithOutput(cycleIDOrNumber string, teamID string, verbosity format.Verbosity, outputType format.OutputType) (string, error)
-	Search(filters *CycleFilters) (string, error)
-	SearchWithOutput(filters *CycleFilters, verbosity format.Verbosity, outputType format.OutputType) (string, error)
+	Get(cycleIDOrNumber string, teamID string, verbosity format.Verbosity, outputType format.OutputType) (string, error)
+	Search(filters *CycleFilters, verbosity format.Verbosity, outputType format.OutputType) (string, error)
 	Create(input *CreateCycleInput) (string, error)
-	AnalyzeWithOutput(input *AnalyzeInput, verbosity format.Verbosity, outputType format.OutputType) (string, error)
+	Analyze(input *AnalyzeInput, verbosity format.Verbosity, outputType format.OutputType) (string, error)
 }
 
 // ProjectServiceInterface defines the contract for project operations
 type ProjectServiceInterface interface {
-	Get(projectID string) (string, error)
-	GetWithOutput(projectID string, verbosity format.Verbosity, outputType format.OutputType) (string, error)
-	ListAllWithOutput(limit int, verbosity format.Verbosity, outputType format.OutputType) (string, error)
-	ListByTeamWithOutput(teamID string, limit int, verbosity format.Verbosity, outputType format.OutputType) (string, error)
-	ListUserProjectsWithOutput(limit int, verbosity format.Verbosity, outputType format.OutputType) (string, error)
+	Get(projectID string, verbosity format.Verbosity, outputType format.OutputType) (string, error)
+	Search(name string, limit int, verbosity format.Verbosity, outputType format.OutputType) (string, error)
+	ListByTeam(teamID string, limit int, verbosity format.Verbosity, outputType format.OutputType) (string, error)
+	ListUserProjects(limit int, verbosity format.Verbosity, outputType format.OutputType) (string, error)
 	Create(input *CreateProjectInput) (string, error)
 	Update(projectID string, input *UpdateProjectInput) (string, error)
 }
@@ -45,20 +42,17 @@ type SearchServiceInterface interface {
 
 // TeamServiceInterface defines the contract for team operations
 type TeamServiceInterface interface {
-	Get(identifier string) (string, error)
-	GetWithOutput(identifier string, verbosity format.Verbosity, outputType format.OutputType) (string, error)
-	ListAllWithOutput(verbosity format.Verbosity, outputType format.OutputType) (string, error)
-	GetLabelsWithOutput(identifier string, verbosity format.Verbosity, outputType format.OutputType) (string, error)
-	GetWorkflowStatesWithOutput(identifier string, verbosity format.Verbosity, outputType format.OutputType) (string, error)
+	Get(identifier string, verbosity format.Verbosity, outputType format.OutputType) (string, error)
+	ListAll(verbosity format.Verbosity, outputType format.OutputType) (string, error)
+	GetLabels(identifier string, verbosity format.Verbosity, outputType format.OutputType) (string, error)
+	GetWorkflowStates(identifier string, verbosity format.Verbosity, outputType format.OutputType) (string, error)
 }
 
 // UserServiceInterface defines the contract for user operations
 type UserServiceInterface interface {
-	GetViewerWithOutput(verbosity format.Verbosity, outputType format.OutputType) (string, error)
-	Get(identifier string) (string, error)
-	GetWithOutput(identifier string, verbosity format.Verbosity, outputType format.OutputType) (string, error)
-	Search(filters *UserFilters) (string, error)
-	SearchWithOutput(filters *UserFilters, verbosity format.Verbosity, outputType format.OutputType) (string, error)
+	GetViewer(verbosity format.Verbosity, outputType format.OutputType) (string, error)
+	Get(identifier string, verbosity format.Verbosity, outputType format.OutputType) (string, error)
+	Search(filters *UserFilters, verbosity format.Verbosity, outputType format.OutputType) (string, error)
 	ResolveByName(name string) (string, error)
 }
 

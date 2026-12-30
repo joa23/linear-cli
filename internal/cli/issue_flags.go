@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"errors"
 	"fmt"
 	"strconv"
 
@@ -19,7 +18,7 @@ type issueFilterFlags struct {
 	labels, excludeLabels                     string
 	sortBy                                    string
 	createdSince, createdAfter, createdBefore string
-	limit                                     int
+	page                                      pageFlags
 }
 
 func (f *issueFilterFlags) register(cmd *cobra.Command) {
@@ -36,12 +35,12 @@ func (f *issueFilterFlags) register(cmd *cobra.Command) {
 	flags.StringVar(&f.createdSince, "created-since", "", "Filter to issues created in the last duration (e.g. 24h, 7d, 2w)")
 	flags.StringVar(&f.createdAfter, "created-after", "", "Filter to issues created at/after ISO-8601 timestamp")
 	flags.StringVar(&f.createdBefore, "created-before", "", "Filter to issues created at/before ISO-8601 timestamp")
-	flags.IntVarP(&f.limit, "limit", "n", 10, "Number of items (max 250)")
+	f.page.register(cmd, 10)
 }
 
 // filters converts the flags, using the folder's default team and project
 func (f *issueFilterFlags) filters() (*service.SearchFilters, error) {
-	limit, err := validateAndNormalizeLimit(f.limit)
+	limit, err := validateAndNormalizeLimit(f.page.limit)
 	if err != nil {
 		return nil, err
 	}
@@ -66,9 +65,14 @@ func (f *issueFilterFlags) filters() (*service.SearchFilters, error) {
 		CreatedAfter:    firstNonEmpty(f.createdAfter, createdSince),
 		CreatedBefore:   f.createdBefore,
 		Limit:           limit,
+		After:           f.page.after,
 	}
-	if f.sortBy != "" {
+	switch f.sortBy {
+	case "":
+	case "created", "updated":
 		filters.OrderBy = paginationutil.MapSortField(f.sortBy)
+	default:
+		return nil, fmt.Errorf("invalid --sort '%s': use created or updated", f.sortBy)
 	}
 	return filters, nil
 }
@@ -125,9 +129,9 @@ func (f *issueCreateFlags) register(cmd *cobra.Command) {
 
 // input converts the flags. It checks everything before it uploads files.
 func (f *issueCreateFlags) input(title string, client *linear.Client) (*service.CreateIssueInput, error) {
-	team := firstNonEmpty(f.team, GetDefaultTeam())
-	if team == "" {
-		return nil, errors.New(ErrTeamRequired)
+	team, err := teamOrDefault(f.team)
+	if err != nil {
+		return nil, err
 	}
 	priority, err := optionalPriority(f.priority)
 	if err != nil {

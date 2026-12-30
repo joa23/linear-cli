@@ -545,18 +545,14 @@ linear issues list --created-since 7d              # created in the last 7 days 
 linear issues list --created-after 2026-01-01      # ISO-8601 lower bound
 linear issues list --created-before 2026-03-31     # ISO-8601 upper bound
 
-# Pagination - offset-based for easy navigation
+# More results: a list that has more shows the value for --after
 linear issues list                           # First 10 issues (default)
-linear issues list --start 10 --limit 10     # Items 11-20
-linear issues list --start 20 --limit 5      # Items 21-25
+linear issues list --limit 50                # Up to 250
+linear issues list --limit 50 --after <cursor>  # The next page
 
-# Sorting
-linear issues list --sort priority           # Sort by priority (highest first)
-linear issues list --sort created            # Sort by creation date
-linear issues list --sort updated --direction asc  # Oldest updated first
-
-# Combine pagination and sorting
-linear issues list --start 20 --limit 10 --sort created --direction asc
+# Sorting (newest first)
+linear issues list --sort created
+linear issues list --sort updated
 
 # Create with full context
 linear issues create "Implement OAuth2 login" \
@@ -641,9 +637,11 @@ linear search "oauth" --type all
 - `--blocked-by <ID>` - Find issues blocked by a specific issue
 - `--blocks <ID>` - Find issues that block a specific issue
 - `--has-blockers` - Find issues with any blockers
-- `--has-dependencies` - Find issues with dependencies
+- `--has-dependencies` - Same as `--has-blockers`
 - `--has-circular-deps` - Find circular dependency chains
-- `--max-depth <n>` - Filter by dependency chain depth
+- `--max-depth <n>` - Leave out issues that start a chain of more than n blocked issues
+
+Dependency filters look at open work only: a finished or canceled issue does not block anything.
 
 **Entity Types:**
 - `issues` (default) - Full issue filtering

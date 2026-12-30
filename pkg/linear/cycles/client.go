@@ -2,6 +2,7 @@ package cycles
 
 import (
 	"fmt"
+	"strconv"
 
 	"github.com/joa23/linear-cli/pkg/linear/core"
 )
@@ -144,6 +145,14 @@ func (cc *Client) ListCycles(filter *core.CycleFilter) (*core.CycleSearchResult,
 	}
 	if filter.IsPast != nil {
 		filterObj["isPast"] = map[string]interface{}{"eq": *filter.IsPast}
+	}
+
+	if filter.Name != "" {
+		either := []interface{}{map[string]interface{}{"name": map[string]interface{}{"containsIgnoreCase": filter.Name}}}
+		if number, err := strconv.Atoi(filter.Name); err == nil {
+			either = append(either, map[string]interface{}{"number": map[string]interface{}{"eq": number}})
+		}
+		filterObj["or"] = either
 	}
 
 	variables := map[string]interface{}{

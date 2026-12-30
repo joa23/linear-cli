@@ -1,7 +1,6 @@
 package cli
 
-// Standard error messages
-const (
-	// ErrTeamRequired is returned when a team is required but not provided
-	ErrTeamRequired = "--team is required (or run 'linear init' to set a default)"
-)
+import "errors"
+
+// errTeamRequired is returned when a team is required but not provided
+var errTeamRequired = errors.New("--team is required (or run 'linear init' to set a default)")

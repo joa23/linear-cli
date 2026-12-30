@@ -6,7 +6,6 @@ import (
 )
 
 // Verbosity specifies the level of detail in formatted output.
-// This replaces the older Format type with clearer semantics.
 type Verbosity int
 
 const (
@@ -54,39 +53,5 @@ func (v Verbosity) String() string {
 		return "full"
 	default:
 		return "compact"
-	}
-}
-
-// FormatToVerbosity converts the legacy Format type to Verbosity.
-// This helper maintains backward compatibility during migration.
-func FormatToVerbosity(format Format) Verbosity {
-	switch format {
-	case Minimal:
-		return VerbosityMinimal
-	case Compact:
-		return VerbosityCompact
-	case Detailed:
-		return VerbosityDetailed
-	case Full:
-		return VerbosityFull
-	default:
-		return VerbosityCompact
-	}
-}
-
-// VerbosityToFormat converts Verbosity back to legacy Format.
-// This helper maintains backward compatibility during migration.
-func VerbosityToFormat(verbosity Verbosity) Format {
-	switch verbosity {
-	case VerbosityMinimal:
-		return Minimal
-	case VerbosityCompact:
-		return Compact
-	case VerbosityDetailed:
-		return Detailed
-	case VerbosityFull:
-		return Full
-	default:
-		return Compact
 	}
 }

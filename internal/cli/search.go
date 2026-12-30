@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -21,10 +23,10 @@ func (f *dependencyFlags) register(cmd *cobra.Command) {
 	flags := cmd.Flags()
 	flags.StringVar(&f.blockedBy, "blocked-by", "", "Issues blocked by this issue ID")
 	flags.StringVar(&f.blocks, "blocks", "", "Issues that block this issue ID")
-	flags.BoolVar(&f.hasBlockers, "has-blockers", false, "Issues with any blockers")
-	flags.BoolVar(&f.hasDeps, "has-dependencies", false, "Issues with dependencies")
-	flags.BoolVar(&f.hasCircular, "has-circular-deps", false, "Issues in circular deps")
-	flags.IntVar(&f.maxDepth, "max-depth", 0, "Max dependency chain depth")
+	flags.BoolVar(&f.hasBlockers, "has-blockers", false, "Open issues that another open issue blocks")
+	flags.BoolVar(&f.hasDeps, "has-dependencies", false, "Same as --has-blockers")
+	flags.BoolVar(&f.hasCircular, "has-circular-deps", false, "Issues that block each other in a circle")
+	flags.IntVar(&f.maxDepth, "max-depth", 0, "Leave out issues that start a chain of more than this many blocked issues")
 }
 
 func (f *dependencyFlags) used() bool {
@@ -33,10 +35,10 @@ func (f *dependencyFlags) used() bool {
 
 func newSearchCmd() *cobra.Command {
 	var (
-		entityType            string
-		issueFlags            issueFilterFlags
-		depFlags              dependencyFlags
-		formatStr, outputType string
+		entityType string
+		issueFlags issueFilterFlags
+		depFlags   dependencyFlags
+		out        outputFlags
 	)
 
 	cmd := &cobra.Command{
@@ -78,8 +80,9 @@ These help you discover and manage dependencies across your backlog:
 - --has-circular-deps - Find issues in circular dependency chains
   Example: Detect dependency cycles that prevent any work from completing
 
-- --max-depth <n> - Filter by maximum dependency chain depth
-  Example: Find simple vs complex dependency trees
+- --max-depth <n> - Leave out issues that start a chain of more than n blocked issues
+
+These filters look at open work only: a finished issue does not block anything.
 
 USE CASES:
 1. Unblock work: Find all blocked issues to prioritize unblocking
@@ -113,59 +116,51 @@ TIP: Use --format full for detailed output with descriptions.`,
   # Cross-entity search
   linear search "oauth" --type all`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			deps, err := getDeps(cmd)
+			filters, err := issueFlags.filters()
 			if err != nil {
 				return err
 			}
-
-			var textQuery string
 			if len(args) > 0 {
-				textQuery = args[0]
+				filters.SearchTerm = args[0]
 			}
-			team := firstNonEmpty(issueFlags.team, GetDefaultTeam())
-			limit := issueFlags.limit
 
+			var search searchFunc
 			switch entityType {
 			case "issues", "":
-				filters, err := issueFlags.filters()
-				if err != nil {
-					return err
-				}
-				filters.SearchTerm = textQuery
-				return searchIssues(deps, filters, depFlags, formatStr, outputType)
+				search = searchIssues(filters, depFlags)
 			case "cycles":
-				return searchCycles(deps, textQuery, team, limit, formatStr, outputType)
+				search = searchCycles(filters)
 			case "projects":
-				return searchProjects(deps, textQuery, limit, formatStr, outputType)
+				search = searchProjects(filters)
 			case "users":
-				return searchUsers(deps, textQuery, team, limit, formatStr, outputType)
+				search = searchUsers(filters)
 			case "all":
-				return searchAll(deps, textQuery, team, limit, formatStr, outputType)
+				search = searchAll(filters)
 			default:
 				return fmt.Errorf("invalid entity type: %s (must be: issues, cycles, projects, users, all)", entityType)
 			}
+			return out.show(cmd, search)
 		},
 	}
 
 	cmd.Flags().StringVar(&entityType, "type", "issues", "Entity type: issues|cycles|projects|users|all")
 	issueFlags.register(cmd)
 	depFlags.register(cmd)
-	cmd.Flags().StringVarP(&formatStr, "format", "f", "compact", "Verbosity: minimal|compact|detailed|full")
-	cmd.Flags().StringVarP(&outputType, "output", "o", "text", "Output: text|json")
+	out.register(cmd, "compact")
 
 	return cmd
 }
 
-// searchIssues searches issues with optional dependency filtering
-func searchIssues(deps *Dependencies, filters *service.SearchFilters, depFlags dependencyFlags, formatStr, outputType string) error {
-	verbosity, outType, err := parseOutputFlags(formatStr, outputType)
-	if err != nil {
-		return err
-	}
+// searchFunc finds one kind of thing and returns it as text or JSON
+type searchFunc = func(*Dependencies, format.Verbosity, format.OutputType) (string, error)
 
-	var output string
-	if depFlags.used() {
-		output, err = deps.Search.Search(&service.SearchOptions{
+// searchIssues applies all filters
+func searchIssues(filters *service.SearchFilters, depFlags dependencyFlags) searchFunc {
+	return func(deps *Dependencies, verbosity format.Verbosity, output format.OutputType) (string, error) {
+		if !depFlags.used() {
+			return deps.Issues.Search(filters, verbosity, output)
+		}
+		return deps.Search.Search(&service.SearchOptions{
 			SearchFilters: *filters,
 			BlockedBy:     depFlags.blockedBy,
 			Blocks:        depFlags.blocks,
@@ -173,175 +168,69 @@ func searchIssues(deps *Dependencies, filters *service.SearchFilters, depFlags d
 			HasDeps:       depFlags.hasDeps,
 			HasCircular:   depFlags.hasCircular,
 			MaxDepth:      depFlags.maxDepth,
-		}, verbosity, outType)
-	} else {
-		output, err = deps.Issues.SearchWithOutput(filters, verbosity, outType)
+		}, verbosity, output)
 	}
-	if err != nil {
-		return fmt.Errorf("failed to search issues: %w", err)
-	}
-
-	fmt.Println(output)
-	return nil
 }
 
-// searchCycles searches cycles by name/number
-func searchCycles(deps *Dependencies, textQuery, team string, limit int, formatStr, outputType string) error {
-	// Validate limit
-	limit, err := validateAndNormalizeLimit(limit)
-	if err != nil {
-		return err
+// searchCycles matches the text with the name or number of a cycle
+func searchCycles(filters *service.SearchFilters) searchFunc {
+	return func(deps *Dependencies, verbosity format.Verbosity, output format.OutputType) (string, error) {
+		return deps.Cycles.Search(&service.CycleFilters{
+			Name: filters.SearchTerm, TeamID: filters.TeamID, Limit: filters.Limit, After: filters.After,
+		}, verbosity, output)
 	}
-
-	// Parse format flags
-	verbosity, err := format.ParseVerbosity(formatStr)
-	if err != nil {
-		return err
-	}
-	output, err := format.ParseOutputType(outputType)
-	if err != nil {
-		return err
-	}
-
-	// Build cycle filters
-	filters := &service.CycleFilters{
-		TeamID: team,
-		Limit:  limit,
-	}
-
-	result, err := deps.Cycles.SearchWithOutput(filters, verbosity, output)
-	if err != nil {
-		return fmt.Errorf("failed to search cycles: %w", err)
-	}
-
-	fmt.Println(result)
-	return nil
 }
 
-// searchProjects searches projects by name
-func searchProjects(deps *Dependencies, textQuery string, limit int, formatStr, outputType string) error {
-	// Validate limit
-	limit, err := validateAndNormalizeLimit(limit)
-	if err != nil {
-		return err
+// searchProjects matches the text with the name of a project, in all teams
+func searchProjects(filters *service.SearchFilters) searchFunc {
+	return func(deps *Dependencies, verbosity format.Verbosity, output format.OutputType) (string, error) {
+		return deps.Projects.Search(filters.SearchTerm, filters.Limit, verbosity, output)
 	}
-
-	// Parse format flags
-	verbosity, err := format.ParseVerbosity(formatStr)
-	if err != nil {
-		return err
-	}
-	output, err := format.ParseOutputType(outputType)
-	if err != nil {
-		return err
-	}
-
-	result, err := deps.Projects.ListAllWithOutput(limit, verbosity, output)
-	if err != nil {
-		return fmt.Errorf("failed to search projects: %w", err)
-	}
-
-	fmt.Println(result)
-	return nil
 }
 
-// searchUsers searches users by name/email
-func searchUsers(deps *Dependencies, textQuery, team string, limit int, formatStr, outputType string) error {
-	// Validate limit
-	limit, err := validateAndNormalizeLimit(limit)
-	if err != nil {
-		return err
+// searchUsers matches the text with the name or email of a user
+func searchUsers(filters *service.SearchFilters) searchFunc {
+	return func(deps *Dependencies, verbosity format.Verbosity, output format.OutputType) (string, error) {
+		return deps.Users.Search(&service.UserFilters{
+			Name: filters.SearchTerm, TeamID: filters.TeamID, Limit: filters.Limit, After: filters.After,
+		}, verbosity, output)
 	}
-
-	// Parse format flags
-	verbosity, err := format.ParseVerbosity(formatStr)
-	if err != nil {
-		return err
-	}
-	output, err := format.ParseOutputType(outputType)
-	if err != nil {
-		return err
-	}
-
-	// Build user filters
-	filters := &service.UserFilters{
-		TeamID: team,
-		Limit:  limit,
-	}
-
-	result, err := deps.Users.SearchWithOutput(filters, verbosity, output)
-	if err != nil {
-		return fmt.Errorf("failed to search users: %w", err)
-	}
-
-	fmt.Println(result)
-	return nil
 }
 
-// searchAllIssues is the issue part of a search across all entity types
-func searchAllIssues(deps *Dependencies, textQuery, team string, limit int, formatStr, outputType string) error {
-	limit, err := validateAndNormalizeLimit(limit)
-	if err != nil {
-		return err
+// searchAll looks for the text, in the team, among all kinds. It fails only if
+// every kind fails. JSON output is one object with a list per kind.
+func searchAll(filters *service.SearchFilters) searchFunc {
+	common := &service.SearchFilters{SearchTerm: filters.SearchTerm, TeamID: filters.TeamID, Limit: filters.Limit}
+	kinds := []struct {
+		name   string
+		search searchFunc
+	}{
+		{"issues", searchIssues(common, dependencyFlags{})},
+		{"cycles", searchCycles(common)},
+		{"projects", searchProjects(common)},
+		{"users", searchUsers(common)},
 	}
-	filters := &service.SearchFilters{SearchTerm: textQuery, TeamID: team, Limit: limit}
-	return searchIssues(deps, filters, dependencyFlags{}, formatStr, outputType)
-}
-
-// searchAll searches across all entity types
-func searchAll(deps *Dependencies, textQuery, team string, limit int, formatStr, outputType string) error {
-	// Search each entity type and combine results
-	fmt.Printf("SEARCH RESULTS: \"%s\"\n", textQuery)
-	fmt.Println(generateSeparator("═", 50))
-
-	var errs []error
-
-	// Search issues
-	fmt.Println("\nISSUES")
-	fmt.Println(generateSeparator("─", 50))
-	if err := searchAllIssues(deps, textQuery, team, limit, formatStr, outputType); err != nil {
-		errs = append(errs, fmt.Errorf("issues: %w", err))
-		_, _ = fmt.Fprintf(os.Stderr, "Warning: failed to search issues: %v\n", err)
+	return func(deps *Dependencies, verbosity format.Verbosity, output format.OutputType) (string, error) {
+		found := make(map[string]json.RawMessage)
+		text := fmt.Sprintf("SEARCH RESULTS: \"%s\"\n%s\n", common.SearchTerm, strings.Repeat("═", 50))
+		var failures []error
+		for _, kind := range kinds {
+			result, err := kind.search(deps, verbosity, output)
+			if err != nil {
+				failures = append(failures, fmt.Errorf("%s: %w", kind.name, err))
+				_, _ = fmt.Fprintf(os.Stderr, "Warning: failed to search %s: %v\n", kind.name, err)
+				continue
+			}
+			found[kind.name] = json.RawMessage(result)
+			text += "\n" + result + "\n"
+		}
+		if len(failures) == len(kinds) {
+			return "", fmt.Errorf("all searches failed: %w", errors.Join(failures...))
+		}
+		if !output.IsJSON() {
+			return strings.TrimRight(text, "\n"), nil
+		}
+		data, err := json.MarshalIndent(found, "", "  ")
+		return string(data), err
 	}
-
-	// Search cycles
-	fmt.Println("\nCYCLES")
-	fmt.Println(generateSeparator("─", 50))
-	if err := searchCycles(deps, textQuery, team, limit, formatStr, outputType); err != nil {
-		errs = append(errs, fmt.Errorf("cycles: %w", err))
-		_, _ = fmt.Fprintf(os.Stderr, "Warning: failed to search cycles: %v\n", err)
-	}
-
-	// Search projects
-	fmt.Println("\nPROJECTS")
-	fmt.Println(generateSeparator("─", 50))
-	if err := searchProjects(deps, textQuery, limit, formatStr, outputType); err != nil {
-		errs = append(errs, fmt.Errorf("projects: %w", err))
-		_, _ = fmt.Fprintf(os.Stderr, "Warning: failed to search projects: %v\n", err)
-	}
-
-	// Search users
-	fmt.Println("\nUSERS")
-	fmt.Println(generateSeparator("─", 50))
-	if err := searchUsers(deps, textQuery, team, limit, formatStr, outputType); err != nil {
-		errs = append(errs, fmt.Errorf("users: %w", err))
-		_, _ = fmt.Fprintf(os.Stderr, "Warning: failed to search users: %v\n", err)
-	}
-
-	// Return error if all searches failed
-	if len(errs) == 4 {
-		return fmt.Errorf("all searches failed")
-	}
-
-	// Warn if some searches failed
-	if len(errs) > 0 {
-		_, _ = fmt.Fprintf(os.Stderr, "\nWarning: %d search(es) failed\n", len(errs))
-	}
-
-	return nil
-}
-
-// Helper function to generate separator lines
-func generateSeparator(char string, length int) string {
-	return strings.Repeat(char, length)
 }

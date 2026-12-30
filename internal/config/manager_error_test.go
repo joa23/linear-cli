@@ -45,12 +45,12 @@ polling_interval: "30s"`
 				if err != nil {
 					t.Fatalf("Failed to create restricted directory: %v", err)
 				}
-				
+
 				// Clean up permissions after test
 				t.Cleanup(func() {
 					os.Chmod(restrictedDir, 0755)
 				})
-				
+
 				return filepath.Join(restrictedDir, "config.yaml")
 			},
 			expectError: true,
@@ -62,21 +62,21 @@ polling_interval: "30s"`
 		t.Run(tt.name, func(t *testing.T) {
 			configPath := tt.setupPath()
 			manager := NewManager(configPath)
-			
+
 			cfg, err := manager.Load()
-			
+
 			if tt.expectError && err == nil {
 				t.Error("Expected error but got none")
 			}
-			
+
 			if !tt.expectError && err != nil {
 				t.Errorf("Expected no error but got: %v", err)
 			}
-			
+
 			if !tt.expectError && cfg == nil {
 				t.Error("Expected config to be returned but got nil")
 			}
-			
+
 			// For permission errors, we should get a meaningful error message
 			if tt.errorType == "permission" && err != nil {
 				if !contains(err.Error(), "permission denied") {
@@ -120,14 +120,14 @@ func TestConfigManagerFileExistsWithError(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			configPath := tt.setupPath()
 			manager := NewManager(configPath)
-			
+
 			// Test the improved method (will be implemented)
 			exists, err := manager.ConfigExistsWithError()
-			
+
 			if (err != nil) != tt.expectError {
 				t.Errorf("ConfigExistsWithError() error = %v, expected error: %v", err, tt.expectError)
 			}
-			
+
 			// Verify the exists flag makes sense
 			if !tt.expectError {
 				expectedExists := tt.name == "file exists"
@@ -141,7 +141,7 @@ func TestConfigManagerFileExistsWithError(t *testing.T) {
 
 // Helper function for string contains check
 func contains(s, substr string) bool {
-	return len(s) >= len(substr) && (s == substr || len(substr) == 0 || 
+	return len(s) >= len(substr) && (s == substr || len(substr) == 0 ||
 		(len(s) > len(substr) && s[:len(substr)] == substr) ||
 		(len(s) > len(substr) && s[len(s)-len(substr):] == substr) ||
 		(len(s) > len(substr) && containsSubstring(s, substr)))

@@ -1,7 +1,6 @@
 package service
 
 import (
-	"encoding/json"
 	"fmt"
 
 	"github.com/joa23/linear-cli/internal/format"
@@ -36,17 +35,11 @@ func (s *LabelService) List(teamID string, verbosity format.Verbosity, outputTyp
 		return "", fmt.Errorf("failed to list labels: %w", err)
 	}
 
+	if outputType.IsJSON() {
+		return listAsJSON(labels)
+	}
 	if len(labels) == 0 {
 		return "No labels found.", nil
-	}
-
-	// JSON output
-	if outputType.IsJSON() {
-		data, err := json.MarshalIndent(labels, "", "  ")
-		if err != nil {
-			return "", fmt.Errorf("failed to marshal labels: %w", err)
-		}
-		return string(data), nil
 	}
 
 	// Text output

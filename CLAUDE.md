@@ -220,7 +220,7 @@ linear search "authentication" --team CEN
 # Check if work has dependencies
 linear search "OAuth" --has-dependencies --team CEN
 
-# Find complex dependency chains
+# Leave out issues that hold up a long chain of other issues
 linear search --max-depth 5 --team CEN
 
 # Detect circular dependencies (always fix these!)

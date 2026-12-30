@@ -546,6 +546,7 @@ func (c *Cycle) ToCompact() CycleCompact {
 
 // CycleFilter represents filter options for listing cycles
 type CycleFilter struct {
+	Name            string         `json:"name,omitempty"` // Part of the name, or the exact number
 	TeamID          string         `json:"teamId,omitempty"`
 	IsActive        *bool          `json:"isActive,omitempty"`
 	IsFuture        *bool          `json:"isFuture,omitempty"`
@@ -763,6 +764,9 @@ type LabelConnection struct {
 
 // UserFilter represents filter options for listing users
 type UserFilter struct {
+	// Part of the full name, display name or email
+	Name string `json:"name,omitempty"`
+
 	// Filter by team membership
 	TeamID string `json:"teamId,omitempty"`
 	
@@ -813,6 +817,13 @@ type IssueSearchFilters struct {
 
 	// Text search
 	SearchTerm string `json:"searchTerm,omitempty"`
+
+	// Only these issues, or all but these issues (IDs, not identifiers)
+	IDs        []string `json:"ids,omitempty"`
+	ExcludeIDs []string `json:"excludeIds,omitempty"`
+
+	// Only issues that another issue blocks
+	Blocked bool `json:"blocked,omitempty"`
 
 	// Include archived issues
 	IncludeArchived bool `json:"includeArchived,omitempty"`

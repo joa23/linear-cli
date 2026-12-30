@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `--delegate` on `issues list`, `issues create`, `issues update` and `search`. `none` works for `--assignee` and `--delegate`.
 - Named agents: `auth login --agent <name>` stores any number of agent logins without a browser. Select one with `--agent`, `LINEAR_AGENT`, or `agent:` in `.linear.yaml`. `auth list` shows them.
 - A notice when a newer version is available, at most once a day. `LINEAR_NO_UPDATE_CHECK=1` turns it off.
+- `users list --limit`. The list stopped at 50 without a word.
 
 ### Fixed
 
@@ -34,6 +35,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `cycles analyze --assignee` counted the whole team's points in cycles where the person had no issues.
 - `search` with a dependency filter ignored `--output json`, `--exclude-labels`, `--created-*` and `--format`.
 - `search --priority 0` ignored the filter. `--priority` also accepts names such as `high`.
+- `cycles analyze` had the conservative and the optimistic plan the wrong way round. The conservative plan is now the smaller one. This also changes `GenerateCapacityRecommendation` in the Go library.
+- `cycles analyze --output json` printed text. Empty label and state lists did too.
+- A change that lost its connection was sent again, which could create an issue or comment twice. It now fails and tells you to check Linear first.
+- `search --has-blockers`, `--has-dependencies`, `--has-circular-deps`, `--max-depth`, `--blocked-by` and `--blocks` looked only at the first page of issues. They now check the whole team. Only open issues count.
+- `search <text> --type cycles|projects|users|all` ignored the text. `--type all --output json` is now one JSON object.
+- `deps` drew all issues at the same level instead of as a tree, and `deps --team` read only the first page.
+- Lists named a next-page command that did not exist. `--after` now works on `issues list`, `search`, `cycles list`, `users list` and `documents list`.
+- `issues list --sort` ignored unknown values. They are now an error.
+- `issues comments` cut each comment at 200 characters. It shows the full text, oldest first. The documented `--last` flag now exists.
+- `issues comment` and `issues reply` said they read stdin without a flag, but they did not. Use `--body -`.
+- Shortened titles could cut an umlaut or emoji in half.
 
 ## [1.11.0] - 2026-09-13
 

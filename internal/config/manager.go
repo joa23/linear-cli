@@ -14,12 +14,12 @@ import (
 // It supports multiple configuration sources with environment variables
 // taking precedence over file-based configuration.
 type Config struct {
-	LogLevel        string                       `yaml:"log_level"`        // Logging verbosity: debug, info, warn, error
-	LogFile         string                       `yaml:"log_file,omitempty"` // Optional log file path
-	PollingInterval string                       `yaml:"polling_interval"`   // How often to check for updates (e.g., "60s")
-	Linear          LinearConfig                 `yaml:"linear,omitempty"`   // Global Linear OAuth credentials
-	Workspaces      map[string]WorkspaceConfig   `yaml:"workspaces,omitempty"` // Per-workspace configurations
-	Agents          map[string]AgentConfig       `yaml:"agents,omitempty"`     // Named agents, one Linear app each
+	LogLevel        string                     `yaml:"log_level"`            // Logging verbosity: debug, info, warn, error
+	LogFile         string                     `yaml:"log_file,omitempty"`   // Optional log file path
+	PollingInterval string                     `yaml:"polling_interval"`     // How often to check for updates (e.g., "60s")
+	Linear          LinearConfig               `yaml:"linear,omitempty"`     // Global Linear OAuth credentials
+	Workspaces      map[string]WorkspaceConfig `yaml:"workspaces,omitempty"` // Per-workspace configurations
+	Agents          map[string]AgentConfig     `yaml:"agents,omitempty"`     // Named agents, one Linear app each
 }
 
 // LinearConfig holds Linear OAuth credentials
@@ -105,7 +105,7 @@ func (m *Manager) loadFile() (*Config, bool, error) {
 		PollingInterval: "60s",
 		Workspaces:      make(map[string]WorkspaceConfig),
 	}
-	
+
 	// Check if config file exists with proper error handling
 	exists, err := m.ConfigExistsWithError()
 	if err != nil {
@@ -115,18 +115,18 @@ func (m *Manager) loadFile() (*Config, bool, error) {
 		// File doesn't exist, return defaults
 		return cfg, false, nil
 	}
-	
+
 	// Read config file
 	data, err := os.ReadFile(m.configPath)
 	if err != nil {
 		return nil, false, fmt.Errorf("failed to read config file: %w", err)
 	}
-	
+
 	// Parse YAML
 	if err := yaml.Unmarshal(data, cfg); err != nil {
 		return nil, false, fmt.Errorf("failed to parse config file: %w", err)
 	}
-	
+
 	return cfg, true, nil
 }
 
@@ -145,12 +145,12 @@ func (m *Manager) Save(cfg *Config) error {
 	if err != nil {
 		return fmt.Errorf("failed to marshal config: %w", err)
 	}
-	
+
 	// Write to file with secure permissions
 	if err := fileutil.WritePrivate(m.configPath, data); err != nil {
 		return fmt.Errorf("failed to write config file: %w", err)
 	}
-	
+
 	return nil
 }
 
@@ -167,11 +167,11 @@ func (m *Manager) ConfigExistsWithError() (bool, error) {
 	if err == nil {
 		return true, nil
 	}
-	
+
 	if os.IsNotExist(err) {
 		return false, nil // File not existing is not an error
 	}
-	
+
 	// Other errors (permission denied, etc.) should be reported
 	return false, fmt.Errorf("failed to check config file: %w", err)
 }
@@ -182,17 +182,17 @@ func (m *Manager) applyEnvironmentOverrides(cfg *Config) {
 	if logLevel := os.Getenv("LOG_LEVEL"); logLevel != "" {
 		cfg.LogLevel = logLevel
 	}
-	
+
 	// Override log file
 	if logFile := os.Getenv("LOG_FILE"); logFile != "" {
 		cfg.LogFile = logFile
 	}
-	
+
 	// Override polling interval
 	if interval := os.Getenv("POLLING_INTERVAL"); interval != "" {
 		cfg.PollingInterval = interval
 	}
-	
+
 	// Override Linear credentials
 	if clientID := os.Getenv("LINEAR_CLIENT_ID"); clientID != "" {
 		cfg.Linear.ClientID = clientID
@@ -216,21 +216,21 @@ func (c *Config) Validate() error {
 	if !isValidLogLevel {
 		return fmt.Errorf("invalid log level: %s (must be one of: debug, info, warn, error)", c.LogLevel)
 	}
-	
+
 	// Validate polling interval
 	if _, err := time.ParseDuration(c.PollingInterval); err != nil {
 		return fmt.Errorf("invalid polling interval: %s", c.PollingInterval)
 	}
-	
+
 	// Validate workspaces - only check if credentials are provided
 	for name, ws := range c.Workspaces {
 		if ws.LinearClientID == "" || ws.LinearClientSecret == "" {
 			return fmt.Errorf("workspace '%s' missing Linear credentials", name)
 		}
 	}
-	
+
 	// Note: We allow empty global Linear credentials as users might only use workspace-specific ones
-	
+
 	return nil
 }
 
@@ -262,7 +262,7 @@ func (c *Config) GetLinearCredentials(workspace string) (clientID, clientSecret 
 			return ws.LinearClientID, ws.LinearClientSecret
 		}
 	}
-	
+
 	// Fall back to global credentials
 	return c.Linear.ClientID, c.Linear.ClientSecret
 }

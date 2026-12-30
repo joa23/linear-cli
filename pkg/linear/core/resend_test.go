@@ -1,0 +1,59 @@
+package core
+
+import (
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+// A change that got a server error may have been saved, so it must not be sent
+// again: the second copy would, for example, create a second issue.
+func TestExecuteRequest_DoesNotRepeatChanges(t *testing.T) {
+	tests := []struct {
+		name      string
+		query     string
+		failure   int // 0 drops the connection
+		wantCalls int
+	}{
+		{"change, server error", "\n\tmutation M { x }", 502, 1},
+		{"change, dropped connection", "mutation M { x }", 0, 1},
+		{"change, rate limit", "mutation M { x }", 429, 2},
+		{"change, expired token", "mutation M { x }", 401, 2},
+		{"read, server error", "query Q { x }", 502, 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sleep = func(time.Duration) {}
+			defer func() { sleep = time.Sleep }()
+			calls := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				calls++
+				if calls == 1 && tt.failure == 0 {
+					conn, _, _ := w.(http.Hijacker).Hijack()
+					_ = conn.Close()
+					return
+				}
+				if calls == 1 {
+					w.WriteHeader(tt.failure)
+				}
+				_, _ = io.WriteString(w, `{"data":{}}`)
+			}))
+			defer server.Close()
+			client := &BaseClient{tokenProvider: &fakeTokens{current: "old"}, HTTPClient: server.Client(), baseURL: server.URL}
+			err := client.ExecuteRequest(tt.query, nil, nil)
+			if calls != tt.wantCalls {
+				t.Errorf("sent %d times, want %d", calls, tt.wantCalls)
+			}
+			var uncertain *UncertainChangeError
+			if wantUncertain := tt.wantCalls == 1; errors.As(err, &uncertain) != wantUncertain || (err != nil) != wantUncertain {
+				t.Errorf("error = %v", err)
+			} else if wantUncertain && !strings.Contains(err.Error(), "may have been saved") {
+				t.Errorf("the error does not warn about the change: %v", err)
+			}
+		})
+	}
+}

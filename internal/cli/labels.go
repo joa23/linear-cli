@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"errors"
 	"fmt"
 
 	"github.com/joa23/linear-cli/internal/format"
@@ -28,7 +27,10 @@ func newLabelsCmd() *cobra.Command {
 }
 
 func newLabelsListCmd() *cobra.Command {
-	var teamID, formatStr, outputType string
+	var (
+		team string
+		out  outputFlags
+	)
 
 	cmd := &cobra.Command{
 		Use:   "list",
@@ -43,40 +45,18 @@ func newLabelsListCmd() *cobra.Command {
   # Output as JSON
   linear labels list --team TEC --output json`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			deps, err := getDeps(cmd)
+			team, err := teamOrDefault(team)
 			if err != nil {
 				return err
 			}
-
-			if teamID == "" {
-				teamID = GetDefaultTeam()
-			}
-			if teamID == "" {
-				return errors.New(ErrTeamRequired)
-			}
-
-			verbosity, err := format.ParseVerbosity(formatStr)
-			if err != nil {
-				return err
-			}
-			output, err := format.ParseOutputType(outputType)
-			if err != nil {
-				return err
-			}
-
-			result, err := deps.Labels.List(teamID, verbosity, output)
-			if err != nil {
-				return fmt.Errorf("failed to list labels: %w", err)
-			}
-
-			fmt.Println(result)
-			return nil
+			return out.show(cmd, func(deps *Dependencies, verbosity format.Verbosity, output format.OutputType) (string, error) {
+				return deps.Labels.List(team, verbosity, output)
+			})
 		},
 	}
 
-	cmd.Flags().StringVarP(&teamID, "team", "t", "", TeamFlagDescription)
-	cmd.Flags().StringVarP(&formatStr, "format", "f", "compact", "Verbosity: minimal|compact|full")
-	cmd.Flags().StringVarP(&outputType, "output", "o", "text", "Output: text|json")
+	cmd.Flags().StringVarP(&team, "team", "t", "", TeamFlagDescription)
+	out.register(cmd, "compact")
 
 	return cmd
 }
@@ -105,11 +85,9 @@ func newLabelsCreateCmd() *cobra.Command {
 				return err
 			}
 
-			if teamID == "" {
-				teamID = GetDefaultTeam()
-			}
-			if teamID == "" {
-				return errors.New(ErrTeamRequired)
+			teamID, err := teamOrDefault(teamID)
+			if err != nil {
+				return err
 			}
 
 			input := &core.CreateLabelInput{

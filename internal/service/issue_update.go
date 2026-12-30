@@ -50,7 +50,7 @@ func (s *IssueService) Update(identifier string, input *UpdateIssueInput) (strin
 	if err := s.addBlockers(issue.Identifier, input.DependsOn, input.BlockedBy); err != nil {
 		return "", err
 	}
-	return s.formatter.Issue(updated, format.Full), nil
+	return s.formatter.RenderIssue(updated, format.VerbosityFull, format.OutputText), nil
 }
 
 // resolveUpdate turns the names in the input into a change for the Linear API.

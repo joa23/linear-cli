@@ -126,7 +126,6 @@ func TestCycleFilters_Fields(t *testing.T) {
 		TeamID:   "team-123",
 		IsActive: &active,
 		Limit:    10,
-		Format:   format.Compact,
 	}
 
 	if filters.TeamID != "team-123" {
