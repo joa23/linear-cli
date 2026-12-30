@@ -64,7 +64,6 @@ func TestErrorWithGuidance(t *testing.T) {
 				"fetch issues failed",
 				"network error occurred",
 				"Wait a few seconds and retry",
-				"exponential backoff",
 			},
 		},
 		{

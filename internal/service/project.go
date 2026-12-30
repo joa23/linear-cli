@@ -31,58 +31,40 @@ func (s *ProjectService) Get(projectID string, verbosity format.Verbosity, outpu
 	return s.formatter.RenderProject(project, verbosity, outputType), nil
 }
 
-// Search lists projects whose name contains a text; an empty text matches all
-func (s *ProjectService) Search(name string, limit int, verbosity format.Verbosity, outputType format.OutputType) (string, error) {
-	if limit <= 0 {
-		limit = 50
-	}
-
-	projects, err := s.client.ProjectClient().SearchProjects(name, limit)
-	if err != nil {
-		return "", fmt.Errorf("failed to list projects: %w", err)
-	}
-
-	return s.formatter.RenderProjectList(projects, verbosity, outputType, nil), nil
+// ProjectFilters says which projects to list; empty fields match all
+type ProjectFilters struct {
+	Name   string // Part of the name
+	TeamID string // Key, name or ID
+	Mine   bool   // Only projects with issues that the logged-in user owns
+	Limit  int
+	After  string
 }
 
-// ListByTeam lists all projects for a team
-func (s *ProjectService) ListByTeam(teamID string, limit int, verbosity format.Verbosity, outputType format.OutputType) (string, error) {
-	if limit <= 0 {
-		limit = 50
+// Search lists projects
+func (s *ProjectService) Search(filters *ProjectFilters, verbosity format.Verbosity, outputType format.OutputType) (string, error) {
+	query := projects.Query{Name: filters.Name, Limit: filters.Limit, After: filters.After}
+	if filters.TeamID != "" {
+		teamID, err := s.client.ResolveTeamIdentifier(filters.TeamID)
+		if err != nil {
+			return "", fmt.Errorf("failed to resolve team '%s': %w", filters.TeamID, err)
+		}
+		query.TeamID = teamID
 	}
-
-	// Resolve team identifier to UUID
-	resolvedTeamID, err := s.client.ResolveTeamIdentifier(teamID)
+	if filters.Mine {
+		viewer, err := s.client.TeamClient().GetViewer()
+		if err != nil {
+			return "", fmt.Errorf("failed to get current user: %w", err)
+		}
+		query.UserID = viewer.ID
+	}
+	page, err := s.client.ProjectClient().Find(query)
 	if err != nil {
-		return "", fmt.Errorf("failed to resolve team '%s': %w", teamID, err)
+		return "", err
 	}
-
-	projects, err := s.client.ProjectClient().ListByTeam(resolvedTeamID, limit)
-	if err != nil {
-		return "", fmt.Errorf("failed to list projects by team: %w", err)
-	}
-
-	return s.formatter.RenderProjectList(projects, verbosity, outputType, nil), nil
-}
-
-// ListUserProjects lists user projects
-func (s *ProjectService) ListUserProjects(limit int, verbosity format.Verbosity, outputType format.OutputType) (string, error) {
-	if limit <= 0 {
-		limit = 50
-	}
-
-	// Get current user
-	viewer, err := s.client.TeamClient().GetViewer()
-	if err != nil {
-		return "", fmt.Errorf("failed to get current user: %w", err)
-	}
-
-	projects, err := s.client.ProjectClient().ListUserProjects(viewer.ID, limit)
-	if err != nil {
-		return "", fmt.Errorf("failed to list user projects: %w", err)
-	}
-
-	return s.formatter.RenderProjectList(projects, verbosity, outputType, nil), nil
+	return s.formatter.RenderProjectList(page.Projects, verbosity, outputType, &format.Pagination{
+		HasNextPage: page.HasNextPage,
+		EndCursor:   page.EndCursor,
+	}), nil
 }
 
 // CreateProjectInput represents input for creating a project
@@ -111,41 +93,29 @@ func (s *ProjectService) Create(input *CreateProjectInput) (string, error) {
 		return "", fmt.Errorf("failed to resolve team '%s': %w", input.TeamID, err)
 	}
 
+	if input.LeadID != "" { // before the project exists, so that an unknown name changes nothing
+		lead, err := s.client.ResolveUserIdentifier(input.LeadID)
+		if err != nil {
+			return "", fmt.Errorf("failed to resolve lead '%s': %w", input.LeadID, err)
+		}
+		input.LeadID = lead.ID
+	}
+
 	project, err := s.client.CreateProject(input.Name, input.Description, teamID)
 	if err != nil {
 		return "", fmt.Errorf("failed to create project: %w", err)
 	}
 
-	// Update with additional fields if provided
-	needsUpdate := false
-	updateInput := &UpdateProjectInput{}
-
-	if input.State != "" {
-		updateInput.State = &input.State
-		needsUpdate = true
+	details := projects.UpdateProjectInput{
+		State:      optional(input.State),
+		LeadID:     optional(input.LeadID),
+		StartDate:  optional(input.StartDate),
+		TargetDate: optional(input.EndDate),
 	}
-	if input.LeadID != "" {
-		updateInput.LeadID = &input.LeadID
-		needsUpdate = true
-	}
-	if input.StartDate != "" {
-		updateInput.StartDate = &input.StartDate
-		needsUpdate = true
-	}
-	if input.EndDate != "" {
-		updateInput.EndDate = &input.EndDate
-		needsUpdate = true
-	}
-
-	if needsUpdate {
-		_, err = s.Update(project.ID, updateInput)
-		if err != nil {
-			return "", fmt.Errorf("failed to update project after creation: %w", err)
-		}
-		// Re-fetch to get updated project
-		project, err = s.client.ProjectClient().GetProject(project.ID)
-		if err != nil {
-			return "", fmt.Errorf("failed to get updated project: %w", err)
+	if details != (projects.UpdateProjectInput{}) {
+		id := project.ID
+		if project, err = s.client.ProjectClient().UpdateProject(id, details); err != nil {
+			return "", fmt.Errorf("the project was created (ID %s), so do not create it again, but its state, lead or dates are missing: %w", id, err)
 		}
 	}
 

@@ -3,6 +3,7 @@ package core
 import (
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -54,6 +55,48 @@ func TestExecuteRequest_DoesNotRepeatChanges(t *testing.T) {
 				t.Errorf("error = %v", err)
 			} else if wantUncertain && !strings.Contains(err.Error(), "may have been saved") {
 				t.Errorf("the error does not warn about the change: %v", err)
+			}
+		})
+	}
+}
+
+type failingTransport struct {
+	err  error
+	body io.ReadCloser
+}
+
+func (f failingTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	return &http.Response{StatusCode: http.StatusOK, Body: f.body}, nil
+}
+
+type cutBody struct{}
+
+func (cutBody) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
+func (cutBody) Close() error             { return nil }
+
+func TestExecuteRequest_WarnsAboutEveryLostChange(t *testing.T) {
+	sleep = func(time.Duration) {}
+	defer func() { sleep = time.Sleep }()
+	tests := []struct {
+		name      string
+		transport failingTransport
+		uncertain bool
+	}{
+		{"HTTP/2 connection lost", failingTransport{err: errors.New("http2: client connection lost")}, true},
+		{"timeout", failingTransport{err: errors.New("context deadline exceeded")}, true},
+		{"reply cut", failingTransport{body: cutBody{}}, true},
+		{"no connection at all", failingTransport{err: &net.OpError{Op: "dial", Err: errors.New("refused")}}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := &BaseClient{tokenProvider: &fakeTokens{current: "t"}, HTTPClient: &http.Client{Transport: tt.transport}, baseURL: "http://linear.test"}
+			err := client.ExecuteRequest("mutation M { x }", nil, nil)
+			var uncertain *UncertainChangeError
+			if err == nil || errors.As(err, &uncertain) != tt.uncertain {
+				t.Errorf("error = %v, want uncertain = %t", err, tt.uncertain)
 			}
 		})
 	}

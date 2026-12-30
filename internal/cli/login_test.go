@@ -195,3 +195,14 @@ func TestInitKeepsAgentAndProject(t *testing.T) {
 	assert.Equal(t, ProjectConfig{Team: "QA", Project: "p", Agent: "builder"}, projectConfigFor("QA"))
 	assert.Equal(t, ProjectConfig{Team: "CEN", Agent: "builder"}, projectConfigFor("CEN"), "a project belongs to its team")
 }
+
+// An unset shell variable must not act under another name
+func TestAgentFlag_EmptyNameIsAnError(t *testing.T) {
+	useTempHome(t)
+	cmd := NewRootCmd()
+	cmd.SetArgs([]string{"--agent", "", "auth", "status"})
+	cmd.SilenceErrors, cmd.SilenceUsage = true, true
+	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "name is empty") {
+		t.Errorf("error = %v", err)
+	}
+}

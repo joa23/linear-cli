@@ -42,6 +42,8 @@ func TestResolveCycle(t *testing.T) {
 	client := answer(t, func(_, variables string) string {
 		nodes := ""
 		switch {
+		case strings.Contains(variables, `"isFuture":{"eq":true}`):
+			nodes = cycle2026 + "," + planning
 		case strings.Contains(variables, activeOnly):
 			nodes = sprintTwo
 		case strings.Contains(variables, `"containsIgnoreCase":"2026 planning"`):
@@ -57,6 +59,7 @@ func TestResolveCycle(t *testing.T) {
 	for text, want := range map[string]string{
 		"sprint":        "sprint", // the exact name wins over "Sprint two"
 		"current":       "sprint-2",
+		"next":          "planning", // the lowest number of those to come
 		"2026":          "c2026",
 		"Cycle 2026":    "c2026",
 		"2026 planning": "planning", // not cycle number 2026

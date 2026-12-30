@@ -397,7 +397,7 @@ func (ac *Client) ListAttachments(issueID string) ([]core.Attachment, error) {
 	const query = `
 		query IssueAttachments($id: String!) {
 			issue(id: $id) {
-				attachments(first: 50) {
+				attachments(first: 250) {
 					nodes {
 						id
 						url

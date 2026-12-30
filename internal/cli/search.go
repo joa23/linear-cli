@@ -82,7 +82,9 @@ These help you discover and manage dependencies across your backlog:
 
 - --max-depth <n> - Leave out issues that start a chain of more than n blocked issues
 
-These filters look at open work only: a finished issue does not block anything.
+--has-blockers, --has-dependencies, --has-circular-deps and --max-depth look at open
+work only: a finished issue does not block anything. --blocked-by and --blocks list
+all linked issues, with their state.
 
 USE CASES:
 1. Unblock work: Find all blocked issues to prioritize unblocking
@@ -135,6 +137,9 @@ TIP: Use --format full for detailed output with descriptions.`,
 			case "users":
 				search = searchUsers(filters)
 			case "all":
+				if filters.After != "" {
+					return fmt.Errorf("--after works with one kind of result: add --type issues, cycles, projects or users")
+				}
 				search = searchAll(filters)
 			default:
 				return fmt.Errorf("invalid entity type: %s (must be: issues, cycles, projects, users, all)", entityType)
@@ -184,7 +189,9 @@ func searchCycles(filters *service.SearchFilters) searchFunc {
 // searchProjects matches the text with the name of a project, in all teams
 func searchProjects(filters *service.SearchFilters) searchFunc {
 	return func(deps *Dependencies, verbosity format.Verbosity, output format.OutputType) (string, error) {
-		return deps.Projects.Search(filters.SearchTerm, filters.Limit, verbosity, output)
+		return deps.Projects.Search(&service.ProjectFilters{
+			Name: filters.SearchTerm, Limit: filters.Limit, After: filters.After,
+		}, verbosity, output)
 	}
 }
 

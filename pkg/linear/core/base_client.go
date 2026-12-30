@@ -100,14 +100,12 @@ func (bc *BaseClient) makeRequestWithRetry(req *http.Request, isChange bool) (*h
 
 		resp, err := bc.HTTPClient.Do(req)
 		if err != nil {
-			if isTemporary(err) {
-				if isChange {
-					return nil, &UncertainChangeError{Err: err}
-				}
-				if attempt < maxRetries {
-					sleep(backoff(attempt))
-					continue
-				}
+			if isChange && !neverSent(err) {
+				return nil, &UncertainChangeError{Err: err}
+			}
+			if !isChange && isTemporary(err) && attempt < maxRetries {
+				sleep(backoff(attempt))
+				continue
 			}
 			return nil, fmt.Errorf("network error: %w", err)
 		}
@@ -156,6 +154,13 @@ func (bc *BaseClient) replaceToken(refused string) error {
 	default:
 		return fmt.Errorf("token refresh failed: %w - please re-authenticate: linear auth login", err)
 	}
+}
+
+// neverSent reports whether a request failed before it reached Linear, because
+// there was no connection
+func neverSent(err error) bool {
+	var opErr *net.OpError
+	return errors.As(err, &opErr) && opErr.Op == "dial"
 }
 
 // isTemporary reports whether a network error may go away on the next attempt
@@ -207,12 +212,12 @@ func (bc *BaseClient) ExecuteRequest(query string, variables map[string]interfac
 	if variables != nil {
 		payload["variables"] = variables
 	}
-	
+
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return fmt.Errorf("failed to marshal request: %w", err)
 	}
-	
+
 	// Create the HTTP request
 	// Why: We need to construct a proper HTTP POST request with the
 	// GraphQL payload to send to Linear's API endpoint.
@@ -220,7 +225,7 @@ func (bc *BaseClient) ExecuteRequest(query string, variables map[string]interfac
 	if err != nil {
 		return fmt.Errorf("failed to create request: %w", err)
 	}
-	
+
 	// Execute the request with retry logic
 	// Why: We delegate to our retry-aware method to handle transient
 	// failures gracefully without failing the entire operation.
@@ -229,15 +234,18 @@ func (bc *BaseClient) ExecuteRequest(query string, variables map[string]interfac
 		return fmt.Errorf("failed to execute request: %w", err)
 	}
 	defer resp.Body.Close()
-	
+
 	// Read the response body
 	// Why: We need to consume the entire response to check for errors
 	// and decode the result, even if the status code indicates failure.
 	respBody, err := io.ReadAll(resp.Body)
 	if err != nil {
+		if isMutation(query) {
+			return &UncertainChangeError{Err: fmt.Errorf("failed to read response: %w", err)}
+		}
 		return fmt.Errorf("failed to read response: %w", err)
 	}
-	
+
 	// Check for non-2xx status codes
 	// Why: Even though makeRequestWithRetry handles retries, it still
 	// returns error responses that we need to handle appropriately.
@@ -247,7 +255,7 @@ func (bc *BaseClient) ExecuteRequest(query string, variables map[string]interfac
 			Body:       string(respBody),
 		}
 	}
-	
+
 	// Decode the GraphQL response
 	// Why: GraphQL responses have a standard structure with "data" and
 	// "errors" fields. We need to decode this to extract the actual result.
@@ -257,29 +265,29 @@ func (bc *BaseClient) ExecuteRequest(query string, variables map[string]interfac
 			Message string `json:"message"`
 		} `json:"errors"`
 	}
-	
+
 	if err := json.Unmarshal(respBody, &graphQLResp); err != nil {
 		return fmt.Errorf("failed to decode response: %w", err)
 	}
-	
+
 	// Check for GraphQL errors
 	// Why: GraphQL can return a 200 OK status but still contain errors
 	// in the response. We need to check for these and surface them.
 	if len(graphQLResp.Errors) > 0 {
 		// Enhanced error with query context for better debugging
 		errMsg := graphQLResp.Errors[0].Message
-		
+
 		// Add query context for debugging
 		queryPreview := query
 		if len(queryPreview) > 100 {
 			queryPreview = queryPreview[:100] + "..."
 		}
-		
+
 		return &GraphQLError{
 			Message: fmt.Sprintf("%s (query: %s)", errMsg, queryPreview),
 		}
 	}
-	
+
 	// Decode the data portion into the result
 	// Why: The actual query result is nested under the "data" field.
 	// We decode this into the caller's provided result structure.
@@ -288,7 +296,7 @@ func (bc *BaseClient) ExecuteRequest(query string, variables map[string]interfac
 			return fmt.Errorf("failed to decode response data: %w", err)
 		}
 	}
-	
+
 	return nil
 }
 

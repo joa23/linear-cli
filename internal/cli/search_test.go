@@ -30,8 +30,8 @@ type fakeProjects struct {
 	err  error
 }
 
-func (f *fakeProjects) Search(name string, _ int, _ format.Verbosity, _ format.OutputType) (string, error) {
-	f.name = name
+func (f *fakeProjects) Search(filters *service.ProjectFilters, _ format.Verbosity, _ format.OutputType) (string, error) {
+	f.name = filters.Name
 	return "[]", f.err
 }
 

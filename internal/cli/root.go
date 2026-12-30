@@ -166,7 +166,8 @@ Configuration:
 
 	// Global flags
 	rootCmd.PersistentFlags().BoolVar(&verbose, "verbose", false, "Enable verbose output")
-	rootCmd.PersistentFlags().StringVar(&agentFlag, "agent", "", "Act as this stored agent; 'none' for your own login (default: $LINEAR_AGENT, then .linear.yaml)")
+	agentFlag = ""
+	rootCmd.PersistentFlags().Var((*agentName)(&agentFlag), "agent", "Act as this stored agent; 'none' for your own login (default: $LINEAR_AGENT, then .linear.yaml)")
 
 	// Log in after flags are parsed, so that --agent is known
 	rootCmd.PersistentPreRunE = func(cmd *cobra.Command, args []string) error {

@@ -37,7 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `search --priority 0` ignored the filter. `--priority` also accepts names such as `high`.
 - `cycles analyze` had the conservative and the optimistic plan the wrong way round. The conservative plan is now the smaller one. This also changes `GenerateCapacityRecommendation` in the Go library.
 - `cycles analyze --output json` printed text. Empty label and state lists did too.
-- A change that lost its connection was sent again, which could create an issue or comment twice. It now fails and tells you to check Linear first.
+- A change that lost its connection was sent again, which could create an issue or comment twice. It now fails and tells you to check Linear first, for every kind of lost connection.
 - `search --has-blockers`, `--has-dependencies`, `--has-circular-deps`, `--max-depth`, `--blocked-by` and `--blocks` looked only at the first page of issues. They now check the whole team. Only open issues count.
 - `search <text> --type cycles|projects|users|all` ignored the text. `--type all --output json` is now one JSON object.
 - `deps` drew all issues at the same level instead of as a tree, and `deps --team` read only the first page.
@@ -50,6 +50,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - If `issues create` cannot add a `--blocked-by` or `--depends-on` link, the error names the created issue, so it is not created a second time.
 - `tasks export` left out blockers without a word when it could not read them.
 - The skills and the README showed flags that do not exist. A test now checks every example.
+- `cycles analyze --assignee` read only the first 100 issues of a cycle, so the points of a person were too low in larger cycles. `--count` above 100 is now an error; it silently became 10.
+- `--cycle next` is documented but did not exist.
+- `projects list`, team lists and label lists stopped without a word. Projects now have `--after`; teams and labels are read completely.
+- With `--output json`, a list that has more results says so on stderr. The JSON does not change.
+- If `projects create` cannot set the state, lead or dates, the error says that the project exists.
+- Two sessions that renew the same expired login at once no longer break each other.
+- Users are found by email in upper or lower case. `--labels` also accepts label IDs.
+- `projects list --mine` no longer shows an issue count. It counted at most 50 issues, of all people.
 - `issues react` always failed. It works now for issues and comments.
 - `issues comments` stopped at 50 comments. It reads all of them.
 - `--cycle current` is documented but did not exist. A cycle such as "2026 planning" was read as cycle number 2026, and an exact cycle name lost to longer names.

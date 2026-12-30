@@ -28,10 +28,10 @@ func newProjectsCmd() *cobra.Command {
 
 func newProjectsListCmd() *cobra.Command {
 	var (
-		mine  bool
-		team  string
-		limit int
-		out   outputFlags
+		mine bool
+		team string
+		page pageFlags
+		out  outputFlags
 	)
 
 	cmd := &cobra.Command{
@@ -53,28 +53,25 @@ func newProjectsListCmd() *cobra.Command {
   # Output as JSON
   linear projects list --output json`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			limit, err := validateAndNormalizeLimit(limit)
+			limit, err := validateAndNormalizeLimit(page.limit)
 			if err != nil {
 				return err
 			}
-			if mine {
-				return out.show(cmd, func(deps *Dependencies, verbosity format.Verbosity, output format.OutputType) (string, error) {
-					return deps.Projects.ListUserProjects(limit, verbosity, output)
-				})
-			}
-			team, err := teamOrDefault(team)
-			if err != nil {
-				return err
+			filters := &service.ProjectFilters{Mine: mine, Limit: limit, After: page.after}
+			if !mine {
+				if filters.TeamID, err = teamOrDefault(team); err != nil {
+					return err
+				}
 			}
 			return out.show(cmd, func(deps *Dependencies, verbosity format.Verbosity, output format.OutputType) (string, error) {
-				return deps.Projects.ListByTeam(team, limit, verbosity, output)
+				return deps.Projects.Search(filters, verbosity, output)
 			})
 		},
 	}
 
 	cmd.Flags().BoolVar(&mine, "mine", false, "Only show projects you're involved in (ignores team)")
 	cmd.Flags().StringVarP(&team, "team", "t", "", TeamFlagDescription)
-	cmd.Flags().IntVarP(&limit, "limit", "n", 25, "Number of projects to return")
+	page.register(cmd, 25)
 	out.register(cmd, "compact")
 
 	return cmd

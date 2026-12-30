@@ -1135,3 +1135,20 @@ func TestCycleAnalysis_ConservativePlanIsTheSmallest(t *testing.T) {
 		}
 	}
 }
+
+func TestJSONList_SaysThatThereIsMore(t *testing.T) {
+	var notices strings.Builder
+	f := New()
+	f.Notices = &notices
+	page := &Pagination{HasNextPage: true, EndCursor: "cur-1"}
+	out := f.RenderIssueList([]core.Issue{{Identifier: "A-1"}}, VerbosityMinimal, OutputJSON, page)
+	if !strings.Contains(notices.String(), "--after cur-1") || strings.Contains(out, "cur-1") {
+		t.Errorf("notice %q, output %s", notices.String(), out)
+	}
+	notices.Reset()
+	f.RenderIssueList(nil, VerbosityMinimal, OutputJSON, &Pagination{})
+	f.RenderIssueList([]core.Issue{{Identifier: "A-1"}}, VerbosityMinimal, OutputText, page)
+	if notices.String() != "" {
+		t.Errorf("unexpected notice %q", notices.String())
+	}
+}

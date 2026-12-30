@@ -278,21 +278,15 @@ func renderTeamDependencyGraph(team string, nodes map[string]*DepNode, edges []D
 	return nil
 }
 
-// maxTreeDepth stops very long chains from running off the screen
-const maxTreeDepth = 10
-
 // writeTree writes an issue and, indented below it, the issues it blocks. An
 // issue that was written before is not repeated.
 func writeTree(b *strings.Builder, id string, nodes map[string]*DepNode, children map[string][]string, written map[string]bool) {
 	fmt.Fprintf(b, "%s\n", describeNode(nodes[id], 35))
 	written[id] = true
-	writeBranches(b, id, "", nodes, children, written, 1)
+	writeBranches(b, id, "", nodes, children, written)
 }
 
-func writeBranches(b *strings.Builder, id, indent string, nodes map[string]*DepNode, children map[string][]string, written map[string]bool, depth int) {
-	if depth > maxTreeDepth {
-		return
-	}
+func writeBranches(b *strings.Builder, id, indent string, nodes map[string]*DepNode, children map[string][]string, written map[string]bool) {
 	for i, child := range children[id] {
 		connector, childIndent := "├─", "│  "
 		if i == len(children[id])-1 {
@@ -304,7 +298,7 @@ func writeBranches(b *strings.Builder, id, indent string, nodes map[string]*DepN
 		}
 		fmt.Fprintf(b, "%s%s %s\n", indent, connector, describeNode(nodes[child], 35))
 		written[child] = true
-		writeBranches(b, child, indent+childIndent, nodes, children, written, depth+1)
+		writeBranches(b, child, indent+childIndent, nodes, children, written)
 	}
 }
 

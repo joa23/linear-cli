@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"github.com/joa23/linear-cli/internal/format"
 	"strings"
 	"time"
 
@@ -243,18 +244,7 @@ func formatTimeAgo(timestamp string) string {
 	}
 }
 
-// truncateComment truncates a comment to maxLen characters, removing newlines
+// truncateComment puts a comment on one line and shortens it
 func truncateComment(comment string, maxLen int) string {
-	// Replace newlines with spaces
-	comment = strings.ReplaceAll(comment, "\n", " ")
-	comment = strings.ReplaceAll(comment, "\r", "")
-
-	// Trim whitespace
-	comment = strings.TrimSpace(comment)
-
-	// Truncate if needed
-	if len(comment) > maxLen {
-		return comment[:maxLen-3] + "..."
-	}
-	return comment
+	return format.Truncate(strings.Join(strings.Fields(comment), " "), maxLen)
 }

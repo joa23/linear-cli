@@ -18,6 +18,20 @@ import (
 // agentEnvVar selects a stored agent for all commands in one terminal
 const agentEnvVar = "LINEAR_AGENT"
 
+// agentName is the value of --agent. An empty name is an error: it comes from
+// an unset shell variable, and must not select another login.
+type agentName string
+
+func (n *agentName) String() string { return string(*n) }
+func (n *agentName) Type() string   { return "name" }
+func (n *agentName) Set(name string) error {
+	if name == "" {
+		return fmt.Errorf("the name is empty; use '%s' for your own login", config.NoAgent)
+	}
+	*n = agentName(name)
+	return nil
+}
+
 // selectedAgent returns the name of the agent to act as, or "" for the user's
 // own login. The flag wins over the environment, which wins over .linear.yaml.
 func selectedAgent(flag string) (string, error) {

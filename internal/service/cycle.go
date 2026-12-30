@@ -12,7 +12,6 @@ import (
 const (
 	defaultAnalyzedCycles = 10
 	maxAnalyzedCycles     = 100
-	maxCycleIssues        = 100
 )
 
 // CycleService handles cycle-related operations
@@ -218,8 +217,11 @@ func (s *CycleService) noAnalysis(message string, input *AnalyzeInput, outputTyp
 
 // pastCycles lists the most recent finished cycles of a team
 func (s *CycleService) pastCycles(teamID string, count int) ([]core.Cycle, error) {
-	if count <= 0 || count > maxAnalyzedCycles {
+	if count <= 0 {
 		count = defaultAnalyzedCycles
+	}
+	if count > maxAnalyzedCycles {
+		return nil, fmt.Errorf("cannot analyze %d cycles: the most is %d", count, maxAnalyzedCycles)
 	}
 	isPast := true
 	result, err := s.client.ListCycles(&core.CycleFilter{TeamID: teamID, IsPast: &isPast, Limit: count, Format: core.FormatFull})
@@ -248,16 +250,11 @@ func (s *CycleService) loadCycles(list []core.Cycle) []*core.Cycle {
 func (s *CycleService) issuesOf(userID string, list []*core.Cycle) (map[string][]core.Issue, error) {
 	owned := make(map[string][]core.Issue, len(list))
 	for _, cycle := range list {
-		issues, err := s.client.CycleClient().GetCycleIssues(cycle.ID, maxCycleIssues)
+		issues, err := s.client.CycleClient().GetCycleIssuesOf(cycle.ID, userID)
 		if err != nil {
 			return nil, err
 		}
-		owned[cycle.ID] = []core.Issue{}
-		for _, issue := range issues {
-			if issue.Assignee != nil && issue.Assignee.ID == userID {
-				owned[cycle.ID] = append(owned[cycle.ID], issue)
-			}
-		}
+		owned[cycle.ID] = append([]core.Issue{}, issues...)
 	}
 	return owned, nil
 }

@@ -18,39 +18,43 @@ func NewClient(base *core.BaseClient) *Client {
 	return &Client{base: base}
 }
 
-// GetTeams retrieves all teams in the workspace
-// Why: Teams are the primary organizational unit in Linear. Users need
-// to discover available teams for issue creation and assignment.
+// GetTeams lists all teams of the workspace
 func (tc *Client) GetTeams() ([]core.Team, error) {
 	const query = `
-		query GetTeams {
-			teams {
+		query GetTeams($after: String) {
+			teams(first: 100, after: $after) {
 				nodes {
-					id
-					name
-					key
-					description
-					issueEstimationType
-					issueEstimationAllowZero
-					issueEstimationExtended
-					defaultIssueEstimate
+					id name key description
+					issueEstimationType issueEstimationAllowZero issueEstimationExtended defaultIssueEstimate
 				}
+				pageInfo { hasNextPage endCursor }
 			}
 		}
 	`
-	
-	var response struct {
-		Teams struct {
-			Nodes []core.Team `json:"nodes"`
-		} `json:"teams"`
+	var teams []core.Team
+	variables := map[string]interface{}{}
+	for {
+		var response struct {
+			Teams struct {
+				Nodes    []core.Team `json:"nodes"`
+				PageInfo pageInfo    `json:"pageInfo"`
+			} `json:"teams"`
+		}
+		if err := tc.base.ExecuteRequest(query, variables, &response); err != nil {
+			return nil, fmt.Errorf("failed to get teams: %w", err)
+		}
+		teams = append(teams, response.Teams.Nodes...)
+		if !response.Teams.PageInfo.HasNextPage {
+			return teams, nil
+		}
+		variables["after"] = response.Teams.PageInfo.EndCursor
 	}
-	
-	err := tc.base.ExecuteRequest(query, nil, &response)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get teams: %w", err)
-	}
-	
-	return response.Teams.Nodes, nil
+}
+
+// pageInfo says whether a list has more results and where they start
+type pageInfo struct {
+	HasNextPage bool   `json:"hasNextPage"`
+	EndCursor   string `json:"endCursor"`
 }
 
 // GetTeam retrieves a single team by ID with estimate settings
@@ -110,16 +114,16 @@ func (tc *Client) GetViewer() (*core.User, error) {
 			}
 		}
 	`
-	
+
 	var response struct {
 		Viewer core.User `json:"viewer"`
 	}
-	
+
 	err := tc.base.ExecuteRequest(query, nil, &response)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get viewer: %w", err)
 	}
-	
+
 	return &response.Viewer, nil
 }
 
@@ -155,10 +159,7 @@ func (tc *Client) ListUsersWithPagination(filter *core.UserFilter) (*core.ListUs
 	}`
 	type page struct {
 		Nodes    []core.User `json:"nodes"`
-		PageInfo struct {
-			HasNextPage bool   `json:"hasNextPage"`
-			EndCursor   string `json:"endCursor"`
-		} `json:"pageInfo"`
+		PageInfo pageInfo    `json:"pageInfo"`
 	}
 	var response struct {
 		Users page `json:"users"`
@@ -232,24 +233,24 @@ func (tc *Client) GetUser(userID string) (*core.User, error) {
 			}
 		}
 	`
-	
+
 	variables := map[string]interface{}{
 		"userId": userID,
 	}
-	
+
 	var response struct {
 		User *core.User `json:"user"`
 	}
-	
+
 	err := tc.base.ExecuteRequest(query, variables, &response)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get user: %w", err)
 	}
-	
+
 	if response.User == nil {
 		return nil, fmt.Errorf("user not found")
 	}
-	
+
 	return response.User, nil
 }
 
@@ -259,7 +260,7 @@ func (tc *Client) GetUser(userID string) (*core.User, error) {
 func (tc *Client) GetUserByEmail(email string) (*core.User, error) {
 	const query = `
 		query GetUserByEmail($email: String!) {
-			users(filter: { email: { eq: $email } }) {
+			users(filter: { email: { eqIgnoreCase: $email } }) {
 				nodes {
 					id
 					name
@@ -283,30 +284,30 @@ func (tc *Client) GetUserByEmail(email string) (*core.User, error) {
 			}
 		}
 	`
-	
+
 	variables := map[string]interface{}{
 		"email": email,
 	}
-	
+
 	var response struct {
 		Users struct {
 			Nodes []core.User `json:"nodes"`
 		} `json:"users"`
 	}
-	
+
 	err := tc.base.ExecuteRequest(query, variables, &response)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get user by email: %w", err)
 	}
-	
+
 	if len(response.Users.Nodes) == 0 {
 		return nil, fmt.Errorf("user not found with email: %s", email)
 	}
-	
+
 	if len(response.Users.Nodes) > 1 {
 		return nil, fmt.Errorf("multiple users found with email: %s", email)
 	}
-	
+
 	return &response.Users.Nodes[0], nil
 }
 
@@ -368,51 +369,41 @@ func (tc *Client) ListUsersWithDisplayNameFilter(name string, activeOnly *bool, 
 	return response.Users.Nodes, nil
 }
 
-// ListLabels retrieves all labels for a specific team
-// Why: Labels are used to categorize and filter issues. Teams need to
-// discover available labels for issue tagging and organization.
+// ListLabels lists all labels of a team
 func (tc *Client) ListLabels(teamID string) ([]core.Label, error) {
 	const query = `
-		query GetTeamLabels($teamId: String!) {
+		query GetTeamLabels($teamId: String!, $after: String) {
 			team(id: $teamId) {
-				labels {
-					nodes {
-						id
-						name
-						color
-						description
-						parent {
-							id
-							name
-						}
-					}
+				labels(first: 100, after: $after) {
+					nodes { id name color description parent { id name } }
+					pageInfo { hasNextPage endCursor }
 				}
 			}
 		}
 	`
-	
-	variables := map[string]interface{}{
-		"teamId": teamID,
+	var labels []core.Label
+	variables := map[string]interface{}{"teamId": teamID}
+	for {
+		var response struct {
+			Team *struct {
+				Labels struct {
+					Nodes    []core.Label `json:"nodes"`
+					PageInfo pageInfo     `json:"pageInfo"`
+				} `json:"labels"`
+			} `json:"team"`
+		}
+		if err := tc.base.ExecuteRequest(query, variables, &response); err != nil {
+			return nil, fmt.Errorf("failed to list labels: %w", err)
+		}
+		if response.Team == nil {
+			return nil, fmt.Errorf("team not found")
+		}
+		labels = append(labels, response.Team.Labels.Nodes...)
+		if !response.Team.Labels.PageInfo.HasNextPage {
+			return labels, nil
+		}
+		variables["after"] = response.Team.Labels.PageInfo.EndCursor
 	}
-	
-	var response struct {
-		Team *struct {
-			Labels struct {
-				Nodes []core.Label `json:"nodes"`
-			} `json:"labels"`
-		} `json:"team"`
-	}
-	
-	err := tc.base.ExecuteRequest(query, variables, &response)
-	if err != nil {
-		return nil, fmt.Errorf("failed to list labels: %w", err)
-	}
-	
-	if response.Team == nil {
-		return nil, fmt.Errorf("team not found")
-	}
-	
-	return response.Team.Labels.Nodes, nil
 }
 
 // CreateLabel creates a new label for a team

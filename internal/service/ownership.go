@@ -71,7 +71,7 @@ func defaultOwner(r ownerResolver) (string, error) {
 		return me.ID, nil
 	}
 	if r.AgentOwner() == "" {
-		return "", fmt.Errorf("the issue has no owner and this agent login has no owner configured: add --assignee <person>")
+		return "", fmt.Errorf("the issue has no owner and this agent login has no owner configured: first run 'linear issues assign <issue> <person>'; with 'issues create' or 'issues update', add --assignee <person>")
 	}
 	return resolvePerson(r, r.AgentOwner())
 }

@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -42,9 +43,12 @@ func newAnalyzeClient(t *testing.T, ids ...string) *analyzeClient {
 		_ = json.NewDecoder(r.Body).Decode(&request)
 		switch {
 		case strings.Contains(request.Query, "GetCycleIssues"):
-			_, _ = io.WriteString(w, `{"data":{"cycle":{"issues":{"nodes":[
-				{"id":"1","estimate":3,"state":{"id":"s","name":"Done"},"assignee":{"id":"anna-id","name":"Anna"}},
-				{"id":"2","estimate":5,"state":{"id":"s","name":"Done"},"assignee":{"id":"bob-id","name":"Bob"}}]}}}}`)
+			// Two pages, filtered by owner as Linear does
+			nodes, more := "", false
+			if filter, _ := json.Marshal(request.Variables["filter"]); strings.Contains(string(filter), "anna-id") {
+				nodes, more = `{"id":"1","estimate":3,"state":{"id":"s","name":"Done"},"assignee":{"id":"anna-id","name":"Anna"}}`, request.Variables["after"] == nil
+			}
+			_, _ = fmt.Fprintf(w, `{"data":{"cycle":{"issues":{"nodes":[%s],"pageInfo":{"hasNextPage":%t,"endCursor":"p2"}}}}}`, nodes, more)
 		case request.Variables["id"] == "broken":
 			_, _ = io.WriteString(w, `{"data":{}}`)
 		default:
@@ -68,7 +72,7 @@ func TestAnalyze(t *testing.T) {
 		want   []string
 	}{
 		{"team", []string{"c1", "broken"}, AnalyzeInput{TeamID: "CEN"}, []string{"CYCLE ANALYSIS: Core (Team)", "Cycles Analyzed: 1", "Avg Velocity: 8.0"}},
-		{"one person", []string{"c1"}, AnalyzeInput{TeamID: "CEN", AssigneeID: "anna"}, []string{"CYCLE ANALYSIS: Anna (Core)", "Avg Velocity: 3.0"}},
+		{"one person", []string{"c1"}, AnalyzeInput{TeamID: "CEN", AssigneeID: "anna"}, []string{"CYCLE ANALYSIS: Anna (Core)", "Avg Velocity: 6.0"}},
 		{"person without tickets", []string{"c1"}, AnalyzeInput{TeamID: "CEN", AssigneeID: "carl"}, []string{"CYCLE ANALYSIS: carl (Core)", "Cycles Analyzed: 1", "Avg Velocity: 0.0"}},
 		{"recommendation", []string{"c1"}, AnalyzeInput{TeamID: "CEN", IncludeRecommendation: true}, []string{"RECOMMENDATION"}},
 		{"no cycles", nil, AnalyzeInput{TeamID: "CEN"}, []string{"No completed cycles found"}},
@@ -106,5 +110,12 @@ func TestAnalyze_JSON(t *testing.T) {
 		if name == "with cycles" && (got.AvgVelocity != 8 || got.Team != "Core" || len(got.Cycles) != 1 || got.Recommendation == nil) || name != "with cycles" && got.CyclesAnalyzed != 0 {
 			t.Errorf("%s: %+v", name, got)
 		}
+	}
+}
+
+func TestAnalyze_TooManyCyclesIsAnError(t *testing.T) {
+	_, err := NewCycleService(newAnalyzeClient(t, "c1"), format.New()).Analyze(&AnalyzeInput{TeamID: "CEN", CycleCount: 150}, format.VerbosityCompact, format.OutputText)
+	if err == nil {
+		t.Error("150 cycles were cut without notice")
 	}
 }

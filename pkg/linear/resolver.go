@@ -4,6 +4,7 @@ import (
 	"github.com/joa23/linear-cli/pkg/linear/core"
 	"github.com/joa23/linear-cli/pkg/linear/guidance"
 	"github.com/joa23/linear-cli/pkg/linear/identifiers"
+	"github.com/joa23/linear-cli/pkg/linear/projects"
 
 	"fmt"
 	"strconv"
@@ -307,7 +308,7 @@ func bestMatches[T any](items []T, text string, names func(T) []string) []T {
 
 // ResolveCycle finds the UUID of a team's cycle. It accepts:
 //   - a UUID, returned as it is
-//   - "current" for the active cycle
+//   - "current" for the active cycle, "next" for the one after it
 //   - a number: "62" or "Cycle 62"
 //   - a name or a part of one
 //
@@ -324,6 +325,9 @@ func (r *Resolver) ResolveCycle(numberOrNameOrID string, teamID string) (string,
 	}
 	if strings.EqualFold(numberOrNameOrID, "current") {
 		return r.activeCycle(teamID)
+	}
+	if strings.EqualFold(numberOrNameOrID, "next") {
+		return r.nextCycle(teamID)
 	}
 	cycles, err := r.cyclesNamed(numberOrNameOrID, teamID)
 	if err != nil {
@@ -358,6 +362,25 @@ func (r *Resolver) activeCycle(teamID string) (string, error) {
 		return "", &core.NotFoundError{ResourceType: "cycle", ResourceID: "current"}
 	}
 	return result.Cycles[0].ID, nil
+}
+
+// nextCycle returns the first cycle that has not started yet
+func (r *Resolver) nextCycle(teamID string) (string, error) {
+	future := true
+	result, err := r.client.Cycles.ListCycles(&core.CycleFilter{TeamID: teamID, IsFuture: &future, Limit: 100})
+	if err != nil {
+		return "", fmt.Errorf("failed to find the next cycle: %w", err)
+	}
+	if len(result.Cycles) == 0 {
+		return "", &core.NotFoundError{ResourceType: "cycle", ResourceID: "next"}
+	}
+	next := result.Cycles[0]
+	for _, cycle := range result.Cycles {
+		if cycle.Number < next.Number {
+			next = cycle
+		}
+	}
+	return next.ID, nil
 }
 
 // cyclesNamed finds cycles by number, which wins, or by name
@@ -426,10 +449,11 @@ func (r *Resolver) ResolveProject(nameOrID string, teamID string) (string, error
 		return projectID, nil
 	}
 
-	candidates, err := r.client.Projects.FindProjects(nameOrID, teamID, 100)
+	page, err := r.client.Projects.Find(projects.Query{Name: nameOrID, TeamID: teamID, Limit: 250})
 	if err != nil {
 		return "", fmt.Errorf("failed to fetch projects for resolution: %w", err)
 	}
+	candidates := page.Projects
 	var matches []core.Project
 	for _, project := range candidates {
 		if strings.EqualFold(project.Name, nameOrID) {
@@ -509,7 +533,9 @@ func (r *Resolver) ResolveLabel(labelName string, teamID string) (string, error)
 		}
 	}
 
-	// Check cache first
+	if identifiers.IsUUID(labelName) {
+		return labelName, nil
+	}
 	if labelID, found := r.labels.get(teamID + ":" + labelName); found {
 		return labelID, nil
 	}

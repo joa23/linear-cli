@@ -33,32 +33,85 @@ func finishProject(project *core.Project) {
 	project.Metadata = metadata.Split(&project.Description)
 }
 
-// listProjects lists projects that match a ProjectFilter; nil matches all
-func (pc *Client) listProjects(filter map[string]interface{}, limit int) ([]core.Project, error) {
-	if limit <= 0 {
-		limit = 50
+// Query says which projects to find; empty fields match all
+type Query struct {
+	Name   string // Part of the name, ignoring upper and lower case
+	TeamID string
+	UserID string // Owner of at least one issue in the project
+	Limit  int
+	After  string // EndCursor of the page before
+}
+
+// Page is a part of a list of projects
+type Page struct {
+	Projects    []core.Project
+	HasNextPage bool
+	EndCursor   string
+}
+
+func (q Query) filter() map[string]interface{} {
+	filter := make(map[string]interface{})
+	if q.Name != "" {
+		filter["name"] = map[string]interface{}{"containsIgnoreCase": q.Name}
+	}
+	if q.TeamID != "" {
+		filter["accessibleTeams"] = map[string]interface{}{"some": hasID(q.TeamID)}
+	}
+	if q.UserID != "" {
+		filter["issues"] = map[string]interface{}{"some": map[string]interface{}{"assignee": hasID(q.UserID)}}
+	}
+	return filter
+}
+
+func hasID(id string) map[string]interface{} {
+	return map[string]interface{}{"id": map[string]interface{}{"eq": id}}
+}
+
+// Find lists projects
+func (pc *Client) Find(q Query) (*Page, error) {
+	if q.Limit <= 0 {
+		q.Limit = 50
 	}
 	const query = `
-		query ListProjects($first: Int, $filter: ProjectFilter) {
-			projects(first: $first, filter: $filter) { nodes {` + projectFields + `} }
+		query ListProjects($first: Int, $after: String, $filter: ProjectFilter) {
+			projects(first: $first, after: $after, filter: $filter) {
+				nodes {` + projectFields + `}
+				pageInfo { hasNextPage endCursor }
+			}
 		}
 	`
-	variables := map[string]interface{}{"first": limit}
-	if len(filter) > 0 {
+	variables := map[string]interface{}{"first": q.Limit}
+	if filter := q.filter(); len(filter) > 0 {
 		variables["filter"] = filter
+	}
+	if q.After != "" {
+		variables["after"] = q.After
 	}
 	var response struct {
 		Projects struct {
-			Nodes []core.Project `json:"nodes"`
+			Nodes    []core.Project `json:"nodes"`
+			PageInfo struct {
+				HasNextPage bool   `json:"hasNextPage"`
+				EndCursor   string `json:"endCursor"`
+			} `json:"pageInfo"`
 		} `json:"projects"`
 	}
 	if err := pc.base.ExecuteRequest(query, variables, &response); err != nil {
 		return nil, fmt.Errorf("failed to list projects: %w", err)
 	}
-	for i := range response.Projects.Nodes {
-		finishProject(&response.Projects.Nodes[i])
+	found := response.Projects
+	for i := range found.Nodes {
+		finishProject(&found.Nodes[i])
 	}
-	return response.Projects.Nodes, nil
+	return &Page{Projects: found.Nodes, HasNextPage: found.PageInfo.HasNextPage, EndCursor: found.PageInfo.EndCursor}, nil
+}
+
+func (pc *Client) findProjects(q Query) ([]core.Project, error) {
+	page, err := pc.Find(q)
+	if err != nil {
+		return nil, err
+	}
+	return page.Projects, nil
 }
 
 // CreateProject creates a new project in Linear
@@ -228,26 +281,7 @@ linear_get_project(correctProject.id)`),
 // Why: Users need to discover available projects. This method provides
 // a complete list with optional limiting for performance.
 func (pc *Client) ListAllProjects(limit int) ([]core.Project, error) {
-	return pc.SearchProjects("", limit)
-}
-
-// SearchProjects lists projects whose name contains a text, ignoring upper and
-// lower case. An empty text matches all projects.
-func (pc *Client) SearchProjects(name string, limit int) ([]core.Project, error) {
-	return pc.FindProjects(name, "", limit)
-}
-
-// FindProjects is SearchProjects for one team. An empty team ID means all teams.
-func (pc *Client) FindProjects(name, teamID string, limit int) ([]core.Project, error) {
-	filter := make(map[string]interface{})
-	if name != "" {
-		filter["name"] = map[string]interface{}{"containsIgnoreCase": name}
-	}
-	if teamID != "" {
-		team := map[string]interface{}{"id": map[string]interface{}{"eq": teamID}}
-		filter["accessibleTeams"] = map[string]interface{}{"some": team}
-	}
-	return pc.listProjects(filter, limit)
+	return pc.findProjects(Query{Limit: limit})
 }
 
 // ListByTeam lists the projects of a team
@@ -255,29 +289,7 @@ func (pc *Client) ListByTeam(teamID string, limit int) ([]core.Project, error) {
 	if teamID == "" {
 		return nil, &core.ValidationError{Field: "teamID", Message: "teamID cannot be empty"}
 	}
-	if limit <= 0 {
-		limit = 50
-	}
-	const query = `
-		query ListProjectsByTeam($teamId: String!, $first: Int) {
-			team(id: $teamId) { projects(first: $first) { nodes {` + projectFields + `} } }
-		}
-	`
-	var response struct {
-		Team struct {
-			Projects struct {
-				Nodes []core.Project `json:"nodes"`
-			} `json:"projects"`
-		} `json:"team"`
-	}
-	if err := pc.base.ExecuteRequest(query, map[string]interface{}{"teamId": teamID, "first": limit}, &response); err != nil {
-		return nil, fmt.Errorf("failed to list projects by team: %w", err)
-	}
-	projects := response.Team.Projects.Nodes
-	for i := range projects {
-		finishProject(&projects[i])
-	}
-	return projects, nil
+	return pc.findProjects(Query{TeamID: teamID, Limit: limit})
 }
 
 // ListUserProjects lists projects with issues that the user owns
@@ -285,8 +297,7 @@ func (pc *Client) ListUserProjects(userID string, limit int) ([]core.Project, er
 	if userID == "" {
 		return nil, &core.ValidationError{Field: "userID", Message: "userID cannot be empty"}
 	}
-	owned := map[string]interface{}{"assignee": map[string]interface{}{"id": map[string]interface{}{"eq": userID}}}
-	return pc.listProjects(map[string]interface{}{"issues": map[string]interface{}{"some": owned}}, limit)
+	return pc.findProjects(Query{UserID: userID, Limit: limit})
 }
 
 // UpdateProjectInput represents the input for updating a project

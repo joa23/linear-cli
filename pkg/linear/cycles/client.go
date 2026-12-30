@@ -212,65 +212,71 @@ func (cc *Client) GetActiveCycle(teamID string) (*core.Cycle, error) {
 	return &result.Cycles[0], nil
 }
 
-// GetCycleIssues retrieves issues for a specific cycle
-// Why: Users need to see all issues in a cycle for sprint planning,
-// progress tracking, and workload analysis.
+// GetCycleIssues reads up to limit issues of a cycle
 func (cc *Client) GetCycleIssues(cycleID string, limit int) ([]core.Issue, error) {
-	if cycleID == "" {
-		return nil, &core.ValidationError{Field: "cycleID", Message: "cycleID cannot be empty"}
-	}
 	if limit <= 0 {
 		limit = 50
 	}
+	return cc.cycleIssues(cycleID, nil, limit)
+}
 
+// GetCycleIssuesOf reads all issues of a cycle that a person owns
+func (cc *Client) GetCycleIssuesOf(cycleID, userID string) ([]core.Issue, error) {
+	owner := map[string]interface{}{"assignee": map[string]interface{}{"id": map[string]interface{}{"eq": userID}}}
+	return cc.cycleIssues(cycleID, owner, 0)
+}
+
+// cycleIssues reads pages until it has limit issues; zero means all issues
+func (cc *Client) cycleIssues(cycleID string, filter map[string]interface{}, limit int) ([]core.Issue, error) {
+	if cycleID == "" {
+		return nil, &core.ValidationError{Field: "cycleID", Message: "cycleID cannot be empty"}
+	}
 	const query = `
-		query GetCycleIssues($cycleId: String!, $first: Int) {
+		query GetCycleIssues($cycleId: String!, $first: Int, $after: String, $filter: IssueFilter) {
 			cycle(id: $cycleId) {
-				issues(first: $first) {
+				issues(first: $first, after: $after, filter: $filter) {
 					nodes {
-						id
-						identifier
-						title
-						description
-						state {
-							id
-							name
-						}
-						assignee {
-							id
-							name
-							email
-						}
-						priority
-						estimate
-						createdAt
-						updatedAt
-						url
+						id identifier title description priority estimate createdAt updatedAt url
+						state { id name }
+						assignee { id name email }
 					}
+					pageInfo { hasNextPage endCursor }
 				}
 			}
 		}
 	`
-
-	variables := map[string]interface{}{
-		"cycleId": cycleID,
-		"first":   limit,
+	const pageSize = 100
+	variables := map[string]interface{}{"cycleId": cycleID}
+	if filter != nil {
+		variables["filter"] = filter
 	}
-
-	var response struct {
-		Cycle struct {
-			Issues struct {
-				Nodes []core.Issue `json:"nodes"`
-			} `json:"issues"`
-		} `json:"cycle"`
+	var issues []core.Issue
+	for {
+		variables["first"] = pageSize
+		if limit > 0 {
+			variables["first"] = min(pageSize, limit-len(issues))
+		}
+		var response struct {
+			Cycle struct {
+				Issues struct {
+					Nodes    []core.Issue `json:"nodes"`
+					PageInfo struct {
+						HasNextPage bool   `json:"hasNextPage"`
+						EndCursor   string `json:"endCursor"`
+					} `json:"pageInfo"`
+				} `json:"issues"`
+			} `json:"cycle"`
+		}
+		if err := cc.base.ExecuteRequest(query, variables, &response); err != nil {
+			return nil, fmt.Errorf("failed to get cycle issues: %w", err)
+		}
+		page := response.Cycle.Issues
+		issues = append(issues, page.Nodes...)
+		if !page.PageInfo.HasNextPage || limit > 0 && len(issues) >= limit {
+			return issues, nil
+		}
+		variables["after"] = page.PageInfo.EndCursor
 	}
-
-	err := cc.base.ExecuteRequest(query, variables, &response)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get cycle issues: %w", err)
-	}
-
-	return response.Cycle.Issues.Nodes, nil
 }
 
 // CreateCycle creates a new cycle in Linear
@@ -338,7 +344,7 @@ func (cc *Client) CreateCycle(input *core.CreateCycleInput) (*core.Cycle, error)
 
 	var response struct {
 		CycleCreate struct {
-			Success bool  `json:"success"`
+			Success bool       `json:"success"`
 			Cycle   core.Cycle `json:"cycle"`
 		} `json:"cycleCreate"`
 	}
@@ -420,7 +426,7 @@ func (cc *Client) UpdateCycle(cycleID string, input *core.UpdateCycleInput) (*co
 
 	var response struct {
 		CycleUpdate struct {
-			Success bool  `json:"success"`
+			Success bool       `json:"success"`
 			Cycle   core.Cycle `json:"cycle"`
 		} `json:"cycleUpdate"`
 	}

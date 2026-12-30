@@ -4,6 +4,8 @@ package format
 
 import (
 	"fmt"
+	"io"
+	"os"
 	"strings"
 	"time"
 
@@ -19,12 +21,16 @@ type Pagination struct {
 // Formatter formats Linear resources as ASCII text or JSON
 type Formatter struct {
 	factory *RendererFactory
+
+	// Notices gets hints that would break JSON output
+	Notices io.Writer
 }
 
 // New creates a new Formatter
 func New() *Formatter {
 	return &Formatter{
 		factory: NewRendererFactory(),
+		Notices: os.Stderr,
 	}
 }
 
@@ -36,6 +42,7 @@ func (f *Formatter) RenderIssue(issue *core.Issue, verbosity Verbosity, outputTy
 
 // RenderIssueList renders a list of issues with the specified verbosity and output type
 func (f *Formatter) RenderIssueList(issues []core.Issue, verbosity Verbosity, outputType OutputType, page *Pagination) string {
+	f.noteMore("issues", outputType, page)
 	renderer := f.factory.GetRenderer(outputType)
 	return renderer.RenderIssueList(issues, verbosity, page)
 }
@@ -48,6 +55,7 @@ func (f *Formatter) RenderCycle(cycle *core.Cycle, verbosity Verbosity, outputTy
 
 // RenderCycleList renders a list of cycles with the specified verbosity and output type
 func (f *Formatter) RenderCycleList(cycles []core.Cycle, verbosity Verbosity, outputType OutputType, page *Pagination) string {
+	f.noteMore("cycles", outputType, page)
 	renderer := f.factory.GetRenderer(outputType)
 	return renderer.RenderCycleList(cycles, verbosity, page)
 }
@@ -60,6 +68,7 @@ func (f *Formatter) RenderProject(project *core.Project, verbosity Verbosity, ou
 
 // RenderProjectList renders a list of projects with the specified verbosity and output type
 func (f *Formatter) RenderProjectList(projects []core.Project, verbosity Verbosity, outputType OutputType, page *Pagination) string {
+	f.noteMore("projects", outputType, page)
 	renderer := f.factory.GetRenderer(outputType)
 	return renderer.RenderProjectList(projects, verbosity, page)
 }
@@ -84,6 +93,7 @@ func (f *Formatter) RenderUser(user *core.User, verbosity Verbosity, outputType 
 
 // RenderUserList renders a list of users with the specified verbosity and output type
 func (f *Formatter) RenderUserList(users []core.User, verbosity Verbosity, outputType OutputType, page *Pagination) string {
+	f.noteMore("users", outputType, page)
 	renderer := f.factory.GetRenderer(outputType)
 	return renderer.RenderUserList(users, verbosity, page)
 }
@@ -120,8 +130,16 @@ func (f *Formatter) RenderDocument(doc *core.Document, verbosity Verbosity, outp
 
 // RenderDocumentList renders a list of documents
 func (f *Formatter) RenderDocumentList(docs []core.Document, verbosity Verbosity, outputType OutputType, page *Pagination) string {
+	f.noteMore("documents", outputType, page)
 	renderer := f.factory.GetRenderer(outputType)
 	return renderer.RenderDocumentList(docs, verbosity, page)
+}
+
+// noteMore says that a JSON list is incomplete. A text list says it itself.
+func (f *Formatter) noteMore(kind string, outputType OutputType, page *Pagination) {
+	if outputType.IsJSON() && page != nil && page.HasNextPage {
+		_, _ = fmt.Fprintf(f.Notices, "More %s: repeat the command with --after %s\n", kind, page.EndCursor)
+	}
 }
 
 // --- Utility functions ---

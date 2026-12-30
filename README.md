@@ -641,7 +641,7 @@ linear search "oauth" --type all
 - `--has-circular-deps` - Find circular dependency chains
 - `--max-depth <n>` - Leave out issues that start a chain of more than n blocked issues
 
-Dependency filters look at open work only: a finished or canceled issue does not block anything.
+The `--has-*` and `--max-depth` filters look at open work only: a finished or canceled issue does not block anything. `--blocked-by` and `--blocks` list all linked issues.
 
 **Entity Types:**
 - `issues` (default) - Full issue filtering

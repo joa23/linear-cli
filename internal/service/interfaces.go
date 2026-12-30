@@ -28,9 +28,7 @@ type CycleServiceInterface interface {
 // ProjectServiceInterface defines the contract for project operations
 type ProjectServiceInterface interface {
 	Get(projectID string, verbosity format.Verbosity, outputType format.OutputType) (string, error)
-	Search(name string, limit int, verbosity format.Verbosity, outputType format.OutputType) (string, error)
-	ListByTeam(teamID string, limit int, verbosity format.Verbosity, outputType format.OutputType) (string, error)
-	ListUserProjects(limit int, verbosity format.Verbosity, outputType format.OutputType) (string, error)
+	Search(filters *ProjectFilters, verbosity format.Verbosity, outputType format.OutputType) (string, error)
 	Create(input *CreateProjectInput) (string, error)
 	Update(projectID string, input *UpdateProjectInput) (string, error)
 }
