@@ -41,20 +41,6 @@ func (s *ProjectService) GetWithOutput(projectID string, verbosity format.Verbos
 	return s.formatter.RenderProject(project, verbosity, outputType), nil
 }
 
-// ListAll lists all projects in the workspace (legacy method)
-func (s *ProjectService) ListAll(limit int) (string, error) {
-	if limit <= 0 {
-		limit = 50
-	}
-
-	projects, err := s.client.ProjectClient().ListAllProjects(limit)
-	if err != nil {
-		return "", fmt.Errorf("failed to list projects: %w", err)
-	}
-
-	return s.formatter.ProjectList(projects, nil), nil
-}
-
 // ListAllWithOutput lists all projects with new renderer architecture
 func (s *ProjectService) ListAllWithOutput(limit int, verbosity format.Verbosity, outputType format.OutputType) (string, error) {
 	if limit <= 0 {
@@ -67,26 +53,6 @@ func (s *ProjectService) ListAllWithOutput(limit int, verbosity format.Verbosity
 	}
 
 	return s.formatter.RenderProjectList(projects, verbosity, outputType, nil), nil
-}
-
-// ListByTeam lists all projects for a specific team (legacy method)
-func (s *ProjectService) ListByTeam(teamID string, limit int) (string, error) {
-	if limit <= 0 {
-		limit = 50
-	}
-
-	// Resolve team identifier to UUID
-	resolvedTeamID, err := s.client.ResolveTeamIdentifier(teamID)
-	if err != nil {
-		return "", fmt.Errorf("failed to resolve team '%s': %w", teamID, err)
-	}
-
-	projects, err := s.client.ProjectClient().ListByTeam(resolvedTeamID, limit)
-	if err != nil {
-		return "", fmt.Errorf("failed to list projects by team: %w", err)
-	}
-
-	return s.formatter.ProjectList(projects, nil), nil
 }
 
 // ListByTeamWithOutput lists all projects for a team with new renderer architecture
@@ -107,26 +73,6 @@ func (s *ProjectService) ListByTeamWithOutput(teamID string, limit int, verbosit
 	}
 
 	return s.formatter.RenderProjectList(projects, verbosity, outputType, nil), nil
-}
-
-// ListUserProjects lists projects that have issues assigned to the user (legacy method)
-func (s *ProjectService) ListUserProjects(limit int) (string, error) {
-	if limit <= 0 {
-		limit = 50
-	}
-
-	// Get current user
-	viewer, err := s.client.TeamClient().GetViewer()
-	if err != nil {
-		return "", fmt.Errorf("failed to get current user: %w", err)
-	}
-
-	projects, err := s.client.ProjectClient().ListUserProjects(viewer.ID, limit)
-	if err != nil {
-		return "", fmt.Errorf("failed to list user projects: %w", err)
-	}
-
-	return s.formatter.ProjectList(projects, nil), nil
 }
 
 // ListUserProjectsWithOutput lists user projects with new renderer architecture

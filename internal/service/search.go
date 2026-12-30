@@ -22,179 +22,41 @@ func NewSearchService(client SearchClientOperations, formatter *format.Formatter
 	}
 }
 
-// SearchOptions represents unified search parameters
+// SearchOptions holds an issue search with dependency filters
 type SearchOptions struct {
-	EntityType string
-	TextQuery  string
+	SearchFilters
 
-	// Standard filters
-	TeamID     string
-	ProjectID  string
-	StateIDs   []string
-	Priority   *int
-	AssigneeID string // Person: name, email, ID, "me" or "none"
-	DelegateID string // Agent: name, ID, "me" or "none"
-	CycleID    string
-	LabelIDs   []string
-
-	// Dependency filters (NEW)
 	BlockedBy   string // Issue ID that blocks results
 	Blocks      string // Issue ID that results block
 	HasBlockers bool   // Filter to issues with blockers
 	HasDeps     bool   // Filter to issues with dependencies
 	HasCircular bool   // Filter to issues in circular deps
 	MaxDepth    int    // Max dependency depth
-
-	// Pagination
-	Limit  int
-	After  string
-	Format format.Format
 }
 
-// Search performs unified search across entities
-func (s *SearchService) Search(opts *SearchOptions) (string, error) {
+// Search finds issues and keeps those that match the dependency filters
+func (s *SearchService) Search(opts *SearchOptions, verbosity format.Verbosity, outputType format.OutputType) (string, error) {
 	if opts == nil {
 		opts = &SearchOptions{}
 	}
-
-	switch opts.EntityType {
-	case "issues", "":
-		return s.searchIssues(opts)
-	default:
-		return "", fmt.Errorf("invalid entity type: %s", opts.EntityType)
-	}
-}
-
-// searchIssues searches issues with dependency filtering
-func (s *SearchService) searchIssues(opts *SearchOptions) (string, error) {
-	// Set defaults
-	if opts.Limit <= 0 {
-		opts.Limit = 10
-	}
-	if opts.Format == "" {
-		opts.Format = format.Compact
-	}
-
-	// Build standard filters
-	filters := &core.IssueSearchFilters{
-		SearchTerm: opts.TextQuery,
-		Limit:      opts.Limit,
-		After:      opts.After,
-		Format:     core.ResponseFormat(opts.Format),
-	}
-
-	// Resolve team identifier if provided
-	if opts.TeamID != "" {
-		teamID, err := s.client.ResolveTeamIdentifier(opts.TeamID)
-		if err != nil {
-			return "", fmt.Errorf("failed to resolve team '%s': %w", opts.TeamID, err)
-		}
-		filters.TeamID = teamID
-	}
-
-	// Resolve project identifier if provided (name or UUID)
-	if opts.ProjectID != "" {
-		projectID, err := s.client.ResolveProjectIdentifier(opts.ProjectID, filters.TeamID)
-		if err != nil {
-			return "", fmt.Errorf("failed to resolve project '%s': %w", opts.ProjectID, err)
-		}
-		filters.ProjectID = projectID
-	}
-
-	// Resolve the owner and the agent
-	if err := applyOwnershipFilter(s.client, opts.AssigneeID, opts.DelegateID, filters); err != nil {
+	filters, err := resolveIssueFilters(s.client, &opts.SearchFilters)
+	if err != nil {
 		return "", err
 	}
-
-	// Resolve cycle identifier if provided (requires team)
-	if opts.CycleID != "" {
-		if filters.TeamID == "" {
-			return "", fmt.Errorf("teamId is required to resolve cycleId")
-		}
-		cycleID, err := s.client.ResolveCycleIdentifier(opts.CycleID, filters.TeamID)
-		if err != nil {
-			return "", fmt.Errorf("failed to resolve cycle '%s': %w", opts.CycleID, err)
-		}
-		filters.CycleID = cycleID
-	}
-
-	// Resolve state names to IDs (requires team)
-	if len(opts.StateIDs) > 0 {
-		if filters.TeamID == "" {
-			return "", fmt.Errorf("--team is required when filtering by state")
-		}
-		resolvedStates, err := s.resolveStateIDs(opts.StateIDs, filters.TeamID)
-		if err != nil {
-			return "", err
-		}
-		filters.StateIDs = resolvedStates
-	}
-
-	// Resolve label names to IDs (requires team)
-	if len(opts.LabelIDs) > 0 {
-		if filters.TeamID == "" {
-			return "", fmt.Errorf("--team is required when filtering by labels")
-		}
-		resolvedLabels, err := s.resolveLabelIDs(opts.LabelIDs, filters.TeamID)
-		if err != nil {
-			return "", err
-		}
-		filters.LabelIDs = resolvedLabels
-	}
-
-	// Copy remaining filters
-	filters.Priority = opts.Priority
-
-	// Execute initial search
 	result, err := s.client.SearchIssues(filters)
 	if err != nil {
 		return "", fmt.Errorf("failed to search issues: %w", err)
 	}
-
-	// Apply dependency filters if any are set
 	if opts.needsDependencyFiltering() {
 		result.Issues, err = s.filterByDependencies(result.Issues, opts)
 		if err != nil {
 			return "", fmt.Errorf("failed to apply dependency filters: %w", err)
 		}
 	}
-
-	// Format output
-	pagination := &format.Pagination{
+	return s.formatter.RenderIssueList(result.Issues, verbosity, outputType, &format.Pagination{
 		HasNextPage: result.HasNextPage,
 		EndCursor:   result.EndCursor,
-	}
-
-	return s.formatter.IssueList(result.Issues, opts.Format, pagination), nil
-}
-
-// resolveStateIDs resolves a list of state names to state IDs
-func (s *SearchService) resolveStateIDs(stateNames []string, teamID string) ([]string, error) {
-	resolved := make([]string, 0, len(stateNames))
-	for _, name := range stateNames {
-		state, err := s.client.WorkflowClient().GetWorkflowStateByName(teamID, name)
-		if err != nil {
-			return nil, fmt.Errorf("state '%s' not found in team workflow: %w", name, err)
-		}
-		if state == nil {
-			return nil, fmt.Errorf("state '%s' not found in team workflow", name)
-		}
-		resolved = append(resolved, state.ID)
-	}
-	return resolved, nil
-}
-
-// resolveLabelIDs resolves a list of label names to label IDs
-func (s *SearchService) resolveLabelIDs(labelNames []string, teamID string) ([]string, error) {
-	resolved := make([]string, 0, len(labelNames))
-	for _, name := range labelNames {
-		id, err := s.client.ResolveLabelIdentifier(name, teamID)
-		if err != nil {
-			return nil, fmt.Errorf("failed to resolve label '%s': %w", name, err)
-		}
-		resolved = append(resolved, id)
-	}
-	return resolved, nil
+	}), nil
 }
 
 // needsDependencyFiltering checks if any dependency filters are set

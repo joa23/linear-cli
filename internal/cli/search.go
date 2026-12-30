@@ -11,22 +11,22 @@ import (
 
 // IssueSearchOptions holds all parameters for issue search
 type IssueSearchOptions struct {
-	TextQuery   string
-	Team        string
-	Project     string
-	State       string
-	Priority    int
-	Assignee    string
-	Delegate    string
-	Cycle       string
-	Labels      string
+	TextQuery     string
+	Team          string
+	Project       string
+	State         string
+	Priority      *int // nil means any priority; 0 means no priority
+	Assignee      string
+	Delegate      string
+	Cycle         string
+	Labels        string
 	ExcludeLabels string
-	BlockedBy   string
-	Blocks      string
-	HasBlockers bool
-	HasDeps     bool
-	HasCircular bool
-	DepthMax    int
+	BlockedBy     string
+	Blocks        string
+	HasBlockers   bool
+	HasDeps       bool
+	HasCircular   bool
+	DepthMax      int
 	// Date filters. CreatedSince is a relative duration (24h, 7d, 2w);
 	// CreatedAfter/CreatedBefore are RFC3339 timestamps.
 	CreatedSince  string
@@ -39,27 +39,27 @@ type IssueSearchOptions struct {
 
 func newSearchCmd() *cobra.Command {
 	var (
-		entityType  string
-		textQuery   string
+		entityType string
+		textQuery  string
 
 		// Standard issue filters
-		team     string
-		project  string
-		state    string
-		priority int
-		assignee string
-		delegate string
-		cycle    string
-		labels   string
+		team          string
+		project       string
+		state         string
+		priority      int
+		assignee      string
+		delegate      string
+		cycle         string
+		labels        string
 		excludeLabels string
 
 		// Dependency filters (NEW)
-		blockedBy     string
-		blocks        string
-		hasBlockers   bool
-		hasDeps       bool
-		hasCircular   bool
-		depthMax      int
+		blockedBy   string
+		blocks      string
+		hasBlockers bool
+		hasDeps     bool
+		hasCircular bool
+		depthMax    int
 
 		// Date filters
 		createdSince  string
@@ -165,6 +165,11 @@ TIP: Use --format full for detailed output with descriptions.`,
 				project = GetDefaultProject()
 			}
 
+			var priorityFilter *int
+			if cmd.Flags().Changed("priority") { // 0 is a valid priority
+				priorityFilter = &priority
+			}
+
 			// Route to appropriate search handler
 			switch entityType {
 			case "issues", "":
@@ -173,7 +178,7 @@ TIP: Use --format full for detailed output with descriptions.`,
 					Team:          team,
 					Project:       project,
 					State:         state,
-					Priority:      priority,
+					Priority:      priorityFilter,
 					Assignee:      assignee,
 					Delegate:      delegate,
 					Cycle:         cycle,
@@ -265,7 +270,7 @@ func searchIssues(deps *Dependencies, opts IssueSearchOptions) error {
 		TeamID:     opts.Team,
 		ProjectID:  opts.Project,
 		StateIDs:   nil,
-		Priority:   nil,
+		Priority:   opts.Priority,
 		AssigneeID: opts.Assignee,
 		DelegateID: opts.Delegate,
 		CycleID:    opts.Cycle,
@@ -277,9 +282,6 @@ func searchIssues(deps *Dependencies, opts IssueSearchOptions) error {
 	// Apply optional filters
 	if opts.State != "" {
 		filters.StateIDs = parseCommaSeparated(opts.State)
-	}
-	if opts.Priority > 0 {
-		filters.Priority = &opts.Priority
 	}
 	if opts.Labels != "" {
 		filters.LabelIDs = parseCommaSeparated(opts.Labels)
@@ -305,29 +307,15 @@ func searchIssues(deps *Dependencies, opts IssueSearchOptions) error {
 
 	// For dependency filters, use the Search service
 	if opts.BlockedBy != "" || opts.Blocks != "" || opts.HasBlockers || opts.HasDeps || opts.HasCircular || opts.DepthMax > 0 {
-		// Build search options for Search service
-		searchOpts := &service.SearchOptions{
-			EntityType:  "issues",
-			TextQuery:   opts.TextQuery,
-			TeamID:      opts.Team,
-			ProjectID:   opts.Project,
-			StateIDs:    filters.StateIDs,
-			Priority:    filters.Priority,
-			AssigneeID:  opts.Assignee,
-			DelegateID:  opts.Delegate,
-			CycleID:     opts.Cycle,
-			LabelIDs:    filters.LabelIDs,
-			BlockedBy:   opts.BlockedBy,
-			Blocks:      opts.Blocks,
-			HasBlockers: opts.HasBlockers,
-			HasDeps:     opts.HasDeps,
-			HasCircular: opts.HasCircular,
-			MaxDepth:    opts.DepthMax,
-			Limit:       opts.Limit,
-			Format:      format.VerbosityToFormat(verbosity),
-		}
-
-		output, err := deps.Search.Search(searchOpts)
+		output, err := deps.Search.Search(&service.SearchOptions{
+			SearchFilters: *filters,
+			BlockedBy:     opts.BlockedBy,
+			Blocks:        opts.Blocks,
+			HasBlockers:   opts.HasBlockers,
+			HasDeps:       opts.HasDeps,
+			HasCircular:   opts.HasCircular,
+			MaxDepth:      opts.DepthMax,
+		}, verbosity, outputType)
 		if err != nil {
 			return fmt.Errorf("failed to search issues: %w", err)
 		}
@@ -505,4 +493,3 @@ func generateSeparator(char string, length int) string {
 	}
 	return result
 }
-

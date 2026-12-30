@@ -6,8 +6,8 @@ import (
 	"strconv"
 
 	"github.com/joa23/linear-cli/internal/format"
-	paginationutil "github.com/joa23/linear-cli/pkg/linear/pagination"
 	"github.com/joa23/linear-cli/internal/service"
+	paginationutil "github.com/joa23/linear-cli/pkg/linear/pagination"
 	"github.com/spf13/cobra"
 )
 
@@ -42,22 +42,22 @@ func newIssuesCmd() *cobra.Command {
 
 func newIssuesListCmd() *cobra.Command {
 	var (
-		teamID     string
-		project    string
-		state      string
-		priority   string
-		assignee   string
-		delegate string
-		cycle      string
-		labels     string
+		teamID        string
+		project       string
+		state         string
+		priority      string
+		assignee      string
+		delegate      string
+		cycle         string
+		labels        string
 		excludeLabels string
-		sortBy     string
+		sortBy        string
 		createdSince  string
 		createdAfter  string
 		createdBefore string
-		limit      int
-		formatStr  string
-		outputType string
+		limit         int
+		formatStr     string
+		outputType    string
 	)
 
 	cmd := &cobra.Command{
@@ -251,7 +251,7 @@ Images in the description (uploads.linear.app/...) require auth — use:
 
   # Download a private image from the issue description
   linear attachments download "https://uploads.linear.app/..."`,
-		Args:  cobra.ExactArgs(1),
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			issueID := args[0]
 
@@ -298,7 +298,7 @@ func newIssuesCreateCmd() *cobra.Command {
 		cycle       string
 		project     string
 		assignee    string
-		delegate string
+		delegate    string
 		dueDate     string
 		parent      string
 		dependsOn   string
@@ -495,7 +495,7 @@ func newIssuesUpdateCmd() *cobra.Command {
 		cycle        string
 		project      string
 		assignee     string
-		delegate string
+		delegate     string
 		dueDate      string
 		parent       string
 		dependsOn    string
@@ -549,19 +549,13 @@ LABEL MODES:
 				return err
 			}
 
-// Get team from flag or config (for cycle resolution)
-			if team == "" {
-				team = GetDefaultTeam()
-			}
-			// Note: team can still be "" if no .linear.yaml, will fallback to issue identifier
-
 			// Check if any updates provided (description="-" means stdin)
 			hasFlags := title != "" || description != "" || state != "" ||
 				priority != "" || estimate != "" || labels != "" ||
 				addLabels != "" || removeLabels != "" ||
 				cycle != "" || project != "" || assignee != "" || delegate != "" ||
 				dueDate != "" || parent != "" || dependsOn != "" || blockedBy != "" ||
-				len(attachFiles) > 0
+				team != "" || len(attachFiles) > 0
 
 			if !hasFlags {
 				return fmt.Errorf("no updates specified. Use flags like --state, --priority, etc")
@@ -680,7 +674,7 @@ LABEL MODES:
 	cmd.Flags().StringVar(&dependsOn, "depends-on", "", "Update dependencies (comma-separated issue IDs)")
 	cmd.Flags().StringVar(&blockedBy, "blocked-by", "", "Update blocked-by (comma-separated issue IDs)")
 	cmd.Flags().StringArrayVar(&attachFiles, "attach", nil, "Embed file as inline image in body (repeatable); for sidebar cards use: attachments create")
-	cmd.Flags().StringVarP(&team, "team", "t", "", TeamFlagDescription)
+	cmd.Flags().StringVarP(&team, "team", "t", "", "Move the issue to this team (ID or key)")
 
 	return cmd
 }

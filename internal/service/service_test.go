@@ -104,9 +104,6 @@ func TestSearchFilters_Defaults(t *testing.T) {
 	if filters.Limit != 0 {
 		t.Error("Limit should default to 0 (caller sets default)")
 	}
-	if filters.Format != "" {
-		t.Error("Format should default to empty (caller sets default)")
-	}
 }
 
 func TestCreateIssueInput_Validation(t *testing.T) {
@@ -140,9 +137,6 @@ func TestCycleFilters_Fields(t *testing.T) {
 	}
 	if filters.Limit != 10 {
 		t.Error("Limit not set correctly")
-	}
-	if filters.Format != format.Compact {
-		t.Error("Format not set correctly")
 	}
 }
 

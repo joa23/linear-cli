@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/joa23/linear-cli/pkg/linear/core"
 	"github.com/joa23/linear-cli/internal/taskwriter"
+	"github.com/joa23/linear-cli/pkg/linear/core"
 )
 
 // TaskExportService handles exporting Linear issues to Claude Code task format
@@ -22,10 +22,10 @@ func NewTaskExportService(issueClient IssueClientOperations) *TaskExportService 
 
 // ExportResult contains the result of an export operation
 type ExportResult struct {
-	Tasks              []taskwriter.ClaudeTask
-	TotalTasks         int
-	DependencyCount    int
-	CircularDepsFound  []string
+	Tasks             []taskwriter.ClaudeTask
+	TotalTasks        int
+	DependencyCount   int
+	CircularDepsFound []string
 }
 
 // Export exports a Linear issue and its complete dependency tree to Claude Code task format
@@ -75,8 +75,8 @@ func (s *TaskExportService) Export(identifier string, outputFolder string, dryRu
 
 // issueNode represents an issue in the dependency graph
 type issueNode struct {
-	issue       *core.Issue
-	children    []string // child issue identifiers
+	issue        *core.Issue
+	children     []string // child issue identifiers
 	dependencies []string // blocking dependencies (what this is blocked by)
 }
 
@@ -261,48 +261,48 @@ func (s *TaskExportService) buildActiveForm(title string) string {
 
 	// Map of common imperative verbs to -ing forms
 	verbMap := map[string]string{
-		"add":        "Adding",
-		"fix":        "Fixing",
-		"update":     "Updating",
-		"create":     "Creating",
-		"implement":  "Implementing",
-		"remove":     "Removing",
-		"delete":     "Deleting",
-		"refactor":   "Refactoring",
-		"improve":    "Improving",
-		"optimize":   "Optimizing",
-		"test":       "Testing",
-		"debug":      "Debugging",
-		"migrate":    "Migrating",
-		"upgrade":    "Upgrading",
-		"downgrade":  "Downgrading",
-		"install":    "Installing",
-		"configure":  "Configuring",
-		"setup":      "Setting up",
-		"set":        "Setting",
-		"write":      "Writing",
-		"read":       "Reading",
-		"parse":      "Parsing",
-		"validate":   "Validating",
-		"verify":     "Verifying",
-		"check":      "Checking",
-		"review":     "Reviewing",
+		"add":         "Adding",
+		"fix":         "Fixing",
+		"update":      "Updating",
+		"create":      "Creating",
+		"implement":   "Implementing",
+		"remove":      "Removing",
+		"delete":      "Deleting",
+		"refactor":    "Refactoring",
+		"improve":     "Improving",
+		"optimize":    "Optimizing",
+		"test":        "Testing",
+		"debug":       "Debugging",
+		"migrate":     "Migrating",
+		"upgrade":     "Upgrading",
+		"downgrade":   "Downgrading",
+		"install":     "Installing",
+		"configure":   "Configuring",
+		"setup":       "Setting up",
+		"set":         "Setting",
+		"write":       "Writing",
+		"read":        "Reading",
+		"parse":       "Parsing",
+		"validate":    "Validating",
+		"verify":      "Verifying",
+		"check":       "Checking",
+		"review":      "Reviewing",
 		"investigate": "Investigating",
-		"analyze":    "Analyzing",
-		"design":     "Designing",
-		"plan":       "Planning",
-		"research":   "Researching",
-		"document":   "Documenting",
-		"clean":      "Cleaning",
-		"rebuild":    "Rebuilding",
-		"deploy":     "Deploying",
-		"release":    "Releasing",
-		"merge":      "Merging",
-		"rebase":     "Rebasing",
-		"revert":     "Reverting",
-		"restore":    "Restoring",
-		"backup":     "Backing up",
-		"archive":    "Archiving",
+		"analyze":     "Analyzing",
+		"design":      "Designing",
+		"plan":        "Planning",
+		"research":    "Researching",
+		"document":    "Documenting",
+		"clean":       "Cleaning",
+		"rebuild":     "Rebuilding",
+		"deploy":      "Deploying",
+		"release":     "Releasing",
+		"merge":       "Merging",
+		"rebase":      "Rebasing",
+		"revert":      "Reverting",
+		"restore":     "Restoring",
+		"backup":      "Backing up",
+		"archive":     "Archiving",
 	}
 
 	if ingForm, exists := verbMap[firstWord]; exists {

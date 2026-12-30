@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"io"
+	"os"
 	"testing"
 
 	"github.com/joa23/linear-cli/internal/format"
@@ -38,10 +39,13 @@ func (r *recordingIssues) SearchWithOutput(f *service.SearchFilters, _ format.Ve
 	return "", nil
 }
 
-type recordingSearch struct{ opts *service.SearchOptions }
+type recordingSearch struct {
+	opts   *service.SearchOptions
+	output format.OutputType
+}
 
-func (r *recordingSearch) Search(o *service.SearchOptions) (string, error) {
-	r.opts = o
+func (r *recordingSearch) Search(o *service.SearchOptions, _ format.Verbosity, output format.OutputType) (string, error) {
+	r.opts, r.output = o, output
 	return "", nil
 }
 
@@ -108,5 +112,34 @@ func TestDelegateFlag(t *testing.T) {
 	runCommand(t, deps, "search", "--team", "QA", "--has-blockers", "--delegate", "builder")
 	if search.opts.DelegateID != "builder" {
 		t.Errorf("dependency search sent delegate %q", search.opts.DelegateID)
+	}
+}
+
+func TestUpdate_FolderTeamDoesNotMoveTheIssue(t *testing.T) {
+	useTempHome(t)
+	if err := os.WriteFile(".linear.yaml", []byte("team: QA\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	issues := &recordingIssues{}
+	deps := &Dependencies{Issues: issues}
+
+	runCommand(t, deps, "issues", "update", "CEN-1", "--state", "Done")
+	if issues.updated.TeamID != nil {
+		t.Errorf("the update moves the issue to team %q", *issues.updated.TeamID)
+	}
+	runCommand(t, deps, "issues", "update", "CEN-1", "--team", "QA")
+	if deref(issues.updated.TeamID) != "QA" {
+		t.Error("an explicit --team must still move the issue")
+	}
+}
+
+func TestDependencySearch_KeepsAllFilters(t *testing.T) {
+	useTempHome(t)
+	search := &recordingSearch{}
+	runCommand(t, &Dependencies{Issues: &recordingIssues{}, Search: search}, "search", "x", "--team", "QA", "--has-blockers",
+		"--exclude-labels", "wontfix", "--created-after", "2026-01-01", "--priority", "0", "--output", "json")
+	got := search.opts
+	if len(got.ExcludeLabelIDs) != 1 || got.CreatedAfter != "2026-01-01" || got.Priority == nil || search.output != format.OutputJSON {
+		t.Errorf("filters were dropped: %+v, output %v", got, search.output)
 	}
 }

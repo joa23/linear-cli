@@ -1850,7 +1850,7 @@ func hasFieldsToUpdate(input core.UpdateIssueInput) bool {
 		input.ParentID != nil ||
 		input.TeamID != nil ||
 		input.CycleID != nil ||
-		len(input.LabelIDs) > 0
+		input.LabelIDs != nil // an empty list removes all labels
 }
 
 // buildUpdateInput builds the GraphQL input object from UpdateIssueInput
@@ -1884,7 +1884,7 @@ func buildUpdateInput(input core.UpdateIssueInput) map[string]interface{} {
 	if input.TeamID != nil {
 		updateInput["teamId"] = *input.TeamID
 	}
-	if len(input.LabelIDs) > 0 {
+	if input.LabelIDs != nil {
 		updateInput["labelIds"] = input.LabelIDs
 	}
 	if input.CycleID != nil {

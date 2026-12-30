@@ -29,16 +29,6 @@ type UserFilters struct {
 	After      string
 }
 
-// GetViewer returns the current authenticated user (legacy method)
-func (s *UserService) GetViewer() (string, error) {
-	viewer, err := s.client.TeamClient().GetViewer()
-	if err != nil {
-		return "", fmt.Errorf("failed to get current user: %w", err)
-	}
-
-	return s.formatter.User(viewer), nil
-}
-
 // GetViewerWithOutput returns the current user with new renderer architecture
 func (s *UserService) GetViewerWithOutput(verbosity format.Verbosity, outputType format.OutputType) (string, error) {
 	viewer, err := s.client.TeamClient().GetViewer()

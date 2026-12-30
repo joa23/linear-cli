@@ -7,17 +7,11 @@ import (
 
 // IssueServiceInterface defines the contract for issue operations
 type IssueServiceInterface interface {
-	Get(identifier string, outputFormat format.Format) (string, error)
 	GetWithOutput(identifier string, verbosity format.Verbosity, outputType format.OutputType) (string, error)
-	Search(filters *SearchFilters) (string, error)
 	SearchWithOutput(filters *SearchFilters, verbosity format.Verbosity, outputType format.OutputType) (string, error)
-	ListAssigned(limit int, outputFormat format.Format) (string, error)
-	ListAssignedWithPagination(pagination *core.PaginationInput) (string, error)
 	Create(input *CreateIssueInput, outputType format.OutputType) (string, error)
 	Update(identifier string, input *UpdateIssueInput) (string, error)
 	SetOwnership(identifier string, assignee, delegate *string, outputType format.OutputType) (string, error)
-	GetComments(identifier string) (string, error)
-	AddComment(identifier, body string) (string, error)
 	ReplyToComment(issueIdentifier, parentCommentID, body string) (*core.Comment, error)
 	AddReaction(targetID, emoji string) error
 	GetIssueID(identifier string) (string, error)
@@ -30,7 +24,6 @@ type CycleServiceInterface interface {
 	Search(filters *CycleFilters) (string, error)
 	SearchWithOutput(filters *CycleFilters, verbosity format.Verbosity, outputType format.OutputType) (string, error)
 	Create(input *CreateCycleInput) (string, error)
-	Analyze(input *AnalyzeInput) (string, error)
 	AnalyzeWithOutput(input *AnalyzeInput, verbosity format.Verbosity, outputType format.OutputType) (string, error)
 }
 
@@ -38,11 +31,8 @@ type CycleServiceInterface interface {
 type ProjectServiceInterface interface {
 	Get(projectID string) (string, error)
 	GetWithOutput(projectID string, verbosity format.Verbosity, outputType format.OutputType) (string, error)
-	ListAll(limit int) (string, error)
 	ListAllWithOutput(limit int, verbosity format.Verbosity, outputType format.OutputType) (string, error)
-	ListByTeam(teamID string, limit int) (string, error)
 	ListByTeamWithOutput(teamID string, limit int, verbosity format.Verbosity, outputType format.OutputType) (string, error)
-	ListUserProjects(limit int) (string, error)
 	ListUserProjectsWithOutput(limit int, verbosity format.Verbosity, outputType format.OutputType) (string, error)
 	Create(input *CreateProjectInput) (string, error)
 	Update(projectID string, input *UpdateProjectInput) (string, error)
@@ -50,24 +40,20 @@ type ProjectServiceInterface interface {
 
 // SearchServiceInterface defines the contract for unified search
 type SearchServiceInterface interface {
-	Search(opts *SearchOptions) (string, error)
+	Search(opts *SearchOptions, verbosity format.Verbosity, outputType format.OutputType) (string, error)
 }
 
 // TeamServiceInterface defines the contract for team operations
 type TeamServiceInterface interface {
 	Get(identifier string) (string, error)
 	GetWithOutput(identifier string, verbosity format.Verbosity, outputType format.OutputType) (string, error)
-	ListAll() (string, error)
 	ListAllWithOutput(verbosity format.Verbosity, outputType format.OutputType) (string, error)
-	GetLabels(identifier string) (string, error)
 	GetLabelsWithOutput(identifier string, verbosity format.Verbosity, outputType format.OutputType) (string, error)
-	GetWorkflowStates(identifier string) (string, error)
 	GetWorkflowStatesWithOutput(identifier string, verbosity format.Verbosity, outputType format.OutputType) (string, error)
 }
 
 // UserServiceInterface defines the contract for user operations
 type UserServiceInterface interface {
-	GetViewer() (string, error)
 	GetViewerWithOutput(verbosity format.Verbosity, outputType format.OutputType) (string, error)
 	Get(identifier string) (string, error)
 	GetWithOutput(identifier string, verbosity format.Verbosity, outputType format.OutputType) (string, error)

@@ -91,9 +91,9 @@ func TestBuildMarkdown(t *testing.T) {
 	checks := []string{
 		"# CEN-1: Fix login",
 		"| Priority | Urgent |",
-		"assets/shot.png",            // inline image rewritten
-		"### @Alice",                 // top-level comment
-		"#### ↳ @Bob",                // nested reply
+		"assets/shot.png", // inline image rewritten
+		"### @Alice",      // top-level comment
+		"#### ↳ @Bob",     // nested reply
 		"## References",
 		"[PR #2](https://github.com/o/r/pull/2)", // external link preserved
 	}

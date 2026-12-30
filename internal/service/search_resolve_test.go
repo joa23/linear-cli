@@ -104,136 +104,9 @@ func (m *mockSearchClient) ResolveProjectIdentifier(nameOrID, teamID string) (st
 	return m.resolveProjectResult, m.resolveProjectErr
 }
 func (m *mockSearchClient) IssueClient() *issues.Client       { return nil }
-func (m *mockSearchClient) ProjectClient() *projects.Client    { return nil }
-func (m *mockSearchClient) TeamClient() *teams.Client          { return nil }
-func (m *mockSearchClient) WorkflowClient() *workflows.Client  { return m.workflowClient }
-
-// --- IssueService.Search tests ---
-
-func TestIssueService_Search_StateRequiresTeam(t *testing.T) {
-	svc := NewIssueService(&mockIssueClient{}, format.New())
-
-	_, err := svc.Search(&SearchFilters{
-		StateIDs: []string{"In Progress"},
-	})
-
-	if err == nil {
-		t.Fatal("expected error when filtering by state without team")
-	}
-	expected := "--team is required when filtering by state"
-	if err.Error() != expected {
-		t.Errorf("got error %q, want %q", err.Error(), expected)
-	}
-}
-
-func TestIssueService_Search_LabelsRequiresTeam(t *testing.T) {
-	svc := NewIssueService(&mockIssueClient{}, format.New())
-
-	_, err := svc.Search(&SearchFilters{
-		LabelIDs: []string{"bug"},
-	})
-
-	if err == nil {
-		t.Fatal("expected error when filtering by labels without team")
-	}
-	expected := "--team is required when filtering by labels"
-	if err.Error() != expected {
-		t.Errorf("got error %q, want %q", err.Error(), expected)
-	}
-}
-
-func TestIssueService_Search_LabelResolutionSuccess(t *testing.T) {
-	mock := &mockIssueClient{
-		resolveTeamResult:  "team-uuid-123",
-		resolveLabelResult: "label-uuid-456",
-		searchResult: &core.IssueSearchResult{
-			Issues: []core.Issue{},
-		},
-	}
-	svc := NewIssueService(mock, format.New())
-
-	_, err := svc.Search(&SearchFilters{
-		TeamID:   "CEN",
-		LabelIDs: []string{"bug"},
-	})
-
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-}
-
-func TestIssueService_Search_LabelResolutionError(t *testing.T) {
-	mock := &mockIssueClient{
-		resolveTeamResult: "team-uuid-123",
-		resolveLabelErr:   fmt.Errorf("label 'nonexistent' not found"),
-	}
-	svc := NewIssueService(mock, format.New())
-
-	_, err := svc.Search(&SearchFilters{
-		TeamID:   "CEN",
-		LabelIDs: []string{"nonexistent"},
-	})
-
-	if err == nil {
-		t.Fatal("expected error from label resolution failure")
-	}
-}
-
-func TestIssueService_Search_ProjectResolutionSuccess(t *testing.T) {
-	mock := &mockIssueClient{
-		resolveTeamResult:    "team-uuid-123",
-		resolveProjectResult: "project-uuid-789",
-		searchResult: &core.IssueSearchResult{
-			Issues: []core.Issue{},
-		},
-	}
-	svc := NewIssueService(mock, format.New())
-
-	_, err := svc.Search(&SearchFilters{
-		TeamID:    "CEN",
-		ProjectID: "My Project",
-	})
-
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-}
-
-func TestIssueService_Search_ProjectResolutionError(t *testing.T) {
-	mock := &mockIssueClient{
-		resolveTeamResult: "team-uuid-123",
-		resolveProjectErr: fmt.Errorf("project 'nonexistent' not found"),
-	}
-	svc := NewIssueService(mock, format.New())
-
-	_, err := svc.Search(&SearchFilters{
-		TeamID:    "CEN",
-		ProjectID: "nonexistent",
-	})
-
-	if err == nil {
-		t.Fatal("expected error from project resolution failure")
-	}
-}
-
-func TestIssueService_Search_ProjectWithoutTeam(t *testing.T) {
-	mock := &mockIssueClient{
-		resolveProjectResult: "project-uuid-789",
-		searchResult: &core.IssueSearchResult{
-			Issues: []core.Issue{},
-		},
-	}
-	svc := NewIssueService(mock, format.New())
-
-	// Project resolution should work even without team (searches all workspace projects)
-	_, err := svc.Search(&SearchFilters{
-		ProjectID: "My Project",
-	})
-
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-}
+func (m *mockSearchClient) ProjectClient() *projects.Client   { return nil }
+func (m *mockSearchClient) TeamClient() *teams.Client         { return nil }
+func (m *mockSearchClient) WorkflowClient() *workflows.Client { return m.workflowClient }
 
 // --- IssueService.SearchWithOutput tests ---
 
@@ -289,14 +162,87 @@ func TestIssueService_SearchWithOutput_LabelResolutionSuccess(t *testing.T) {
 	}
 }
 
+func TestIssueService_SearchWithOutput_LabelResolutionError(t *testing.T) {
+	mock := &mockIssueClient{
+		resolveTeamResult: "team-uuid-123",
+		resolveLabelErr:   fmt.Errorf("label 'nonexistent' not found"),
+	}
+	svc := NewIssueService(mock, format.New())
+
+	_, err := svc.SearchWithOutput(&SearchFilters{
+		TeamID:   "CEN",
+		LabelIDs: []string{"nonexistent"},
+	}, format.VerbosityCompact, format.OutputText)
+
+	if err == nil {
+		t.Fatal("expected error from label resolution failure")
+	}
+}
+
+func TestIssueService_SearchWithOutput_ProjectResolutionSuccess(t *testing.T) {
+	mock := &mockIssueClient{
+		resolveTeamResult:    "team-uuid-123",
+		resolveProjectResult: "project-uuid-789",
+		searchResult: &core.IssueSearchResult{
+			Issues: []core.Issue{},
+		},
+	}
+	svc := NewIssueService(mock, format.New())
+
+	_, err := svc.SearchWithOutput(&SearchFilters{
+		TeamID:    "CEN",
+		ProjectID: "My Project",
+	}, format.VerbosityCompact, format.OutputText)
+
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestIssueService_SearchWithOutput_ProjectResolutionError(t *testing.T) {
+	mock := &mockIssueClient{
+		resolveTeamResult: "team-uuid-123",
+		resolveProjectErr: fmt.Errorf("project 'nonexistent' not found"),
+	}
+	svc := NewIssueService(mock, format.New())
+
+	_, err := svc.SearchWithOutput(&SearchFilters{
+		TeamID:    "CEN",
+		ProjectID: "nonexistent",
+	}, format.VerbosityCompact, format.OutputText)
+
+	if err == nil {
+		t.Fatal("expected error from project resolution failure")
+	}
+}
+
+func TestIssueService_SearchWithOutput_ProjectWithoutTeam(t *testing.T) {
+	mock := &mockIssueClient{
+		resolveProjectResult: "project-uuid-789",
+		searchResult: &core.IssueSearchResult{
+			Issues: []core.Issue{},
+		},
+	}
+	svc := NewIssueService(mock, format.New())
+
+	// Project resolution should work even without team (searches all workspace projects)
+	_, err := svc.SearchWithOutput(&SearchFilters{
+		ProjectID: "My Project",
+	}, format.VerbosityCompact, format.OutputText)
+
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
 // --- SearchService.Search tests ---
 
 func TestSearchService_Search_StateRequiresTeam(t *testing.T) {
 	svc := NewSearchService(&mockSearchClient{}, format.New())
 
-	_, err := svc.Search(&SearchOptions{
+	_, err := svc.Search(&SearchOptions{SearchFilters: SearchFilters{
 		StateIDs: []string{"In Progress"},
-	})
+	}}, format.VerbosityCompact, format.OutputText)
 
 	if err == nil {
 		t.Fatal("expected error when filtering by state without team")
@@ -310,9 +256,9 @@ func TestSearchService_Search_StateRequiresTeam(t *testing.T) {
 func TestSearchService_Search_LabelsRequiresTeam(t *testing.T) {
 	svc := NewSearchService(&mockSearchClient{}, format.New())
 
-	_, err := svc.Search(&SearchOptions{
+	_, err := svc.Search(&SearchOptions{SearchFilters: SearchFilters{
 		LabelIDs: []string{"bug"},
-	})
+	}}, format.VerbosityCompact, format.OutputText)
 
 	if err == nil {
 		t.Fatal("expected error when filtering by labels without team")
@@ -333,10 +279,10 @@ func TestSearchService_Search_LabelResolutionSuccess(t *testing.T) {
 	}
 	svc := NewSearchService(mock, format.New())
 
-	_, err := svc.Search(&SearchOptions{
+	_, err := svc.Search(&SearchOptions{SearchFilters: SearchFilters{
 		TeamID:   "CEN",
 		LabelIDs: []string{"bug"},
-	})
+	}}, format.VerbosityCompact, format.OutputText)
 
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -350,10 +296,10 @@ func TestSearchService_Search_LabelResolutionError(t *testing.T) {
 	}
 	svc := NewSearchService(mock, format.New())
 
-	_, err := svc.Search(&SearchOptions{
+	_, err := svc.Search(&SearchOptions{SearchFilters: SearchFilters{
 		TeamID:   "CEN",
 		LabelIDs: []string{"nonexistent"},
-	})
+	}}, format.VerbosityCompact, format.OutputText)
 
 	if err == nil {
 		t.Fatal("expected error from label resolution failure")
@@ -370,10 +316,10 @@ func TestSearchService_Search_ProjectResolutionSuccess(t *testing.T) {
 	}
 	svc := NewSearchService(mock, format.New())
 
-	_, err := svc.Search(&SearchOptions{
+	_, err := svc.Search(&SearchOptions{SearchFilters: SearchFilters{
 		TeamID:    "CEN",
 		ProjectID: "My Project",
-	})
+	}}, format.VerbosityCompact, format.OutputText)
 
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -387,10 +333,10 @@ func TestSearchService_Search_ProjectResolutionError(t *testing.T) {
 	}
 	svc := NewSearchService(mock, format.New())
 
-	_, err := svc.Search(&SearchOptions{
+	_, err := svc.Search(&SearchOptions{SearchFilters: SearchFilters{
 		TeamID:    "CEN",
 		ProjectID: "nonexistent",
-	})
+	}}, format.VerbosityCompact, format.OutputText)
 
 	if err == nil {
 		t.Fatal("expected error from project resolution failure")

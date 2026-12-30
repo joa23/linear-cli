@@ -56,7 +56,7 @@ func TestTaskExportService_buildActiveForm(t *testing.T) {
 		{"Archive old data", "Archiving old data"},
 		{"", "Working on task"},
 		{"Already Working", "Already Working"}, // No matching verb - capitalize first word
-		{"Running tests", "Running tests"},      // Already in -ing form
+		{"Running tests", "Running tests"},     // Already in -ing form
 	}
 
 	for _, tt := range tests {
