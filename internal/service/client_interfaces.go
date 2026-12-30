@@ -27,6 +27,7 @@ type IssueClientOperations interface {
 	// Resolver operations
 	ResolveTeamIdentifier(keyOrName string) (string, error)
 	ResolveUserIdentifier(nameOrEmail string) (*linear.ResolvedUser, error)
+	AgentOwner() string // owner configured for the logged-in agent, or ""
 	ResolveCycleIdentifier(numberOrNameOrID, teamID string) (string, error)
 	ResolveLabelIdentifier(labelName, teamID string) (string, error)
 	ResolveProjectIdentifier(nameOrID, teamID string) (string, error)

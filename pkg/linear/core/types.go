@@ -31,6 +31,10 @@ func ParseResponseFormat(s string) (ResponseFormat, error) {
 	}
 }
 
+// NoUser is a filter value that finds issues where a role is empty:
+// no assignee, or no delegate.
+const NoUser = "none"
+
 // User represents a Linear user with full information
 type User struct {
 	ID          string `json:"id"`
@@ -42,6 +46,7 @@ type User struct {
 	Admin       bool   `json:"admin"`
 	CreatedAt   string `json:"createdAt"`
 	IsMe        bool   `json:"isMe"`
+	App         bool   `json:"app"` // true for agents (OAuth app users), false for people
 	Teams       []Team `json:"teams,omitempty"`
 }
 
@@ -58,6 +63,7 @@ func (u *User) UnmarshalJSON(data []byte) error {
 		Admin       bool            `json:"admin"`
 		CreatedAt   string          `json:"createdAt"`
 		IsMe        bool            `json:"isMe"`
+		App         bool            `json:"app"`
 		Teams       json.RawMessage `json:"teams,omitempty"`
 	}
 
@@ -75,6 +81,7 @@ func (u *User) UnmarshalJSON(data []byte) error {
 	u.Admin = alias.Admin
 	u.CreatedAt = alias.CreatedAt
 	u.IsMe = alias.IsMe
+	u.App = alias.App
 
 	// Handle teams - can be either direct array or nested object with nodes
 	if len(alias.Teams) > 0 {
@@ -635,7 +642,8 @@ type IssueCreateInput struct {
 	Title       string
 	Description string
 	TeamID      string
-	AssigneeID  string
+	AssigneeID  string // Person who owns the issue
+	DelegateID  string // Agent who works on the issue
 	CycleID     string
 	DueDate     string
 	Estimate    *float64
@@ -791,8 +799,11 @@ type IssueSearchFilters struct {
 	LabelIDs []string `json:"labelIds,omitempty"`
 	ExcludeLabelIDs []string `json:"excludeLabelIds,omitempty"`
 
-	// Assignee filter
+	// Assignee filter: a user ID, or NoUser for issues without an owner
 	AssigneeID string `json:"assigneeId,omitempty"`
+
+	// Delegate filter: an agent's user ID, or NoUser for issues without an agent
+	DelegateID string `json:"delegateId,omitempty"`
 
 	// Cycle filter
 	CycleID string `json:"cycleId,omitempty"`

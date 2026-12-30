@@ -15,6 +15,7 @@ type IssueServiceInterface interface {
 	ListAssignedWithPagination(pagination *core.PaginationInput) (string, error)
 	Create(input *CreateIssueInput, outputType format.OutputType) (string, error)
 	Update(identifier string, input *UpdateIssueInput) (string, error)
+	SetOwnership(identifier string, assignee, delegate *string, outputType format.OutputType) (string, error)
 	GetComments(identifier string) (string, error)
 	AddComment(identifier, body string) (string, error)
 	ReplyToComment(issueIdentifier, parentCommentID, body string) (*core.Comment, error)

@@ -12,6 +12,17 @@ type cacheEntry struct {
 	expiresAt time.Time
 }
 
+// userCacheEntry caches a resolved user, including whether it is an agent
+type userCacheEntry struct {
+	user      ResolvedUser
+	expiresAt time.Time
+}
+
+// isExpired checks if the user cache entry has expired
+func (e *userCacheEntry) isExpired() bool {
+	return time.Now().After(e.expiresAt)
+}
+
 // isExpired checks if the cache entry has expired
 func (e *cacheEntry) isExpired() bool {
 	return time.Now().After(e.expiresAt)
@@ -24,8 +35,8 @@ func (e *cacheEntry) isExpired() bool {
 // Caching reduces API calls and improves performance for repeated resolutions.
 type resolverCache struct {
 	// User resolution caches
-	userByEmail map[string]*cacheEntry // email → userID
-	userByName  map[string]*cacheEntry // name → userID
+	userByEmail map[string]*userCacheEntry // email → user
+	userByName  map[string]*userCacheEntry // name → user
 
 	// Team resolution caches
 	teamByName map[string]*cacheEntry // team name → teamID
@@ -47,8 +58,8 @@ type resolverCache struct {
 // newResolverCache creates a new resolver cache with the specified TTL
 func newResolverCache(ttl time.Duration) *resolverCache {
 	cache := &resolverCache{
-		userByEmail:       make(map[string]*cacheEntry),
-		userByName:        make(map[string]*cacheEntry),
+		userByEmail:       make(map[string]*userCacheEntry),
+		userByName:        make(map[string]*userCacheEntry),
 		teamByName:        make(map[string]*cacheEntry),
 		teamByKey:         make(map[string]*cacheEntry),
 		issueByIdentifier: make(map[string]*cacheEntry),
@@ -65,44 +76,46 @@ func newResolverCache(ttl time.Duration) *resolverCache {
 
 // User cache methods
 
-func (rc *resolverCache) getUserByEmail(email string) (string, bool) {
+func (rc *resolverCache) getUserByEmail(email string) (*ResolvedUser, bool) {
 	rc.mu.RLock()
 	defer rc.mu.RUnlock()
 
 	entry, exists := rc.userByEmail[email]
 	if !exists || entry.isExpired() {
-		return "", false
+		return nil, false
 	}
-	return entry.value, true
+	user := entry.user
+	return &user, true
 }
 
-func (rc *resolverCache) setUserByEmail(email, userID string) {
+func (rc *resolverCache) setUserByEmail(email string, user ResolvedUser) {
 	rc.mu.Lock()
 	defer rc.mu.Unlock()
 
-	rc.userByEmail[email] = &cacheEntry{
-		value:     userID,
+	rc.userByEmail[email] = &userCacheEntry{
+		user:      user,
 		expiresAt: time.Now().Add(rc.ttl),
 	}
 }
 
-func (rc *resolverCache) getUserByName(name string) (string, bool) {
+func (rc *resolverCache) getUserByName(name string) (*ResolvedUser, bool) {
 	rc.mu.RLock()
 	defer rc.mu.RUnlock()
 
 	entry, exists := rc.userByName[name]
 	if !exists || entry.isExpired() {
-		return "", false
+		return nil, false
 	}
-	return entry.value, true
+	user := entry.user
+	return &user, true
 }
 
-func (rc *resolverCache) setUserByName(name, userID string) {
+func (rc *resolverCache) setUserByName(name string, user ResolvedUser) {
 	rc.mu.Lock()
 	defer rc.mu.Unlock()
 
-	rc.userByName[name] = &cacheEntry{
-		value:     userID,
+	rc.userByName[name] = &userCacheEntry{
+		user:      user,
 		expiresAt: time.Now().Add(rc.ttl),
 	}
 }
@@ -298,8 +311,8 @@ func (rc *resolverCache) clear() {
 	rc.mu.Lock()
 	defer rc.mu.Unlock()
 
-	rc.userByEmail = make(map[string]*cacheEntry)
-	rc.userByName = make(map[string]*cacheEntry)
+	rc.userByEmail = make(map[string]*userCacheEntry)
+	rc.userByName = make(map[string]*userCacheEntry)
 	rc.teamByName = make(map[string]*cacheEntry)
 	rc.teamByKey = make(map[string]*cacheEntry)
 	rc.issueByIdentifier = make(map[string]*cacheEntry)

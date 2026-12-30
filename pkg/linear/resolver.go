@@ -19,6 +19,11 @@ type ResolvedUser struct {
 	IsApplication bool
 }
 
+// resolvedUserFrom keeps the two facts callers need: the ID, and person or agent
+func resolvedUserFrom(user *core.User) *ResolvedUser {
+	return &ResolvedUser{ID: user.ID, IsApplication: user.App}
+}
+
 // Resolver handles intelligent resolution of human-readable identifiers to UUIDs
 // It manages caching and provides smart matching with ambiguity detection
 //
@@ -41,7 +46,7 @@ func NewResolver(client *Client) *Resolver {
 // containing the UUID and whether it's an OAuth application.
 // Supports:
 // - "me" - resolves to the authenticated user
-// - UUIDs - returned as-is (already resolved, IsApplication=false)
+// - UUIDs - looked up, to learn whether the user is an agent
 // - Email addresses: "john@company.com"
 // - Display names: "John Doe"
 // - First names: "John" (errors if ambiguous)
@@ -62,14 +67,16 @@ func (r *Resolver) ResolveUser(nameOrEmail string) (*ResolvedUser, error) {
 		if err != nil {
 			return nil, fmt.Errorf("failed to resolve 'me': %w", err)
 		}
-		// Use auth mode to determine if delegateId should be used
-		isApp := r.client.IsAgentMode()
-		return &ResolvedUser{ID: viewer.ID, IsApplication: isApp}, nil
+		return resolvedUserFrom(viewer), nil
 	}
 
-	// If it's already a UUID, return as-is (assume not an application without more info)
+	// A UUID does not say whether it is a person or an agent, so look it up
 	if identifiers.IsUUID(nameOrEmail) {
-		return &ResolvedUser{ID: nameOrEmail, IsApplication: false}, nil
+		user, err := r.client.Teams.GetUser(nameOrEmail)
+		if err != nil {
+			return nil, fmt.Errorf("failed to resolve user by ID: %w", err)
+		}
+		return resolvedUserFrom(user), nil
 	}
 
 	// Check if it's an email
@@ -84,10 +91,8 @@ func (r *Resolver) ResolveUser(nameOrEmail string) (*ResolvedUser, error) {
 // resolveUserByEmail resolves a user by their email address
 func (r *Resolver) resolveUserByEmail(email string) (*ResolvedUser, error) {
 	// Check cache first
-	if userID, found := r.cache.getUserByEmail(email); found {
-		// Detect OAuth applications by email suffix
-		isApp := strings.HasSuffix(email, "@oauthapp.linear.app")
-		return &ResolvedUser{ID: userID, IsApplication: isApp}, nil
+	if user, found := r.cache.getUserByEmail(email); found {
+		return user, nil
 	}
 
 	// Use the existing GetUserByEmail method
@@ -104,48 +109,51 @@ func (r *Resolver) resolveUserByEmail(email string) (*ResolvedUser, error) {
 	}
 
 	// Cache the result
-	r.cache.setUserByEmail(email, user.ID)
-	r.cache.setUserByName(user.Name, user.ID)
-
-	// Detect OAuth applications by email suffix
-	isApp := strings.HasSuffix(user.Email, "@oauthapp.linear.app")
-	return &ResolvedUser{ID: user.ID, IsApplication: isApp}, nil
+	resolved := resolvedUserFrom(user)
+	r.cache.setUserByEmail(email, *resolved)
+	r.cache.setUserByName(user.Name, *resolved)
+	return resolved, nil
 }
 
 // resolveUserByName resolves a user by their name (display name or full name)
 // Performs fuzzy matching and errors if multiple matches are found
 func (r *Resolver) resolveUserByName(name string) (*ResolvedUser, error) {
 	// Check cache first
-	if userID, found := r.cache.getUserByName(name); found {
-		// Can't determine IsApplication from cache without email, assume false
-		return &ResolvedUser{ID: userID, IsApplication: false}, nil
+	if user, found := r.cache.getUserByName(name); found {
+		return user, nil
 	}
 
 	// Use Linear's displayName filter for efficient server-side search
 	// Try exact match first
 	activeOnly := true
-	users, err := r.client.Teams.ListUsersWithDisplayNameFilter(name, &activeOnly, 10)
+	users, err := r.client.Teams.ListUsersWithDisplayNameFilter(name, &activeOnly, 50)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list users for name resolution: %w", err)
 	}
 
-	// Find matching users
-	var matches []core.User
+	// Find matching users. Exact matches win over partial ones, so "builder"
+	// finds "Builder" even when "Builder Two" exists.
+	var exact, partial []core.User
 	nameLower := strings.ToLower(name)
 
 	for _, user := range users {
 		// Check exact match (case-insensitive)
 		if strings.ToLower(user.Name) == nameLower ||
 			strings.ToLower(user.DisplayName) == nameLower {
-			matches = append(matches, user)
+			exact = append(exact, user)
 			continue
 		}
 
 		// Check if name is part of the full name (fuzzy match)
 		if strings.Contains(strings.ToLower(user.Name), nameLower) ||
 			strings.Contains(strings.ToLower(user.DisplayName), nameLower) {
-			matches = append(matches, user)
+			partial = append(partial, user)
 		}
+	}
+
+	matches := exact
+	if len(matches) == 0 {
+		matches = partial
 	}
 
 	// Handle no matches
@@ -187,15 +195,13 @@ linear_update_issue("CEN-123", {assigneeId: "%s"})`,
 	}
 
 	// Single match found
-	user := matches[0]
+	resolved := resolvedUserFrom(&matches[0])
 
 	// Cache the result
-	r.cache.setUserByName(name, user.ID)
-	r.cache.setUserByEmail(user.Email, user.ID)
+	r.cache.setUserByName(name, *resolved)
+	r.cache.setUserByEmail(matches[0].Email, *resolved)
 
-	// Detect OAuth applications by email suffix
-	isApp := strings.HasSuffix(user.Email, "@oauthapp.linear.app")
-	return &ResolvedUser{ID: user.ID, IsApplication: isApp}, nil
+	return resolved, nil
 }
 
 // ResolveTeam resolves a team identifier (name or key) to a team UUID

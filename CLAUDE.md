@@ -21,6 +21,8 @@ internal/service/    # Service layer
 internal/skills/     # Embedded Claude Code skills
 internal/oauth/      # OAuth2 flow
 internal/token/      # Secure token storage
+internal/config/     # Settings and named agents
+internal/update/     # Daily check for a new version
 ```
 
 ## For AI Agents (Claude Code)
@@ -51,8 +53,18 @@ When set, commands with `--project` (`issues list`, `issues create`, `issues upd
 
 ### Authentication Modes
 
-- **User mode**: `--assignee me` assigns to the human's Linear account
-- **Agent mode**: `--assignee me` assigns to the OAuth app (delegate), visible as a separate entity in Linear
+- **User mode**: `--assignee me` means the human
+- **Agent mode**: `--delegate me` means the agent (`--assignee me` is an error)
+
+An issue has an assignee (a person who owns it) and a delegate (an agent who works on it).
+`linear issues assign CEN-123 anna` and `linear issues delegate CEN-123 builder` set them separately.
+
+**Several agents on one computer:** `linear auth login --agent builder` stores a login.
+Select it with `--agent builder`, `LINEAR_AGENT=builder`, or `agent: builder` in `.linear.yaml`
+(this order). `--agent none` selects your own login. An unknown name is an error, never a fallback.
+
+**Update notice:** once a day the CLI prints a notice on stderr if a newer release exists.
+`LINEAR_NO_UPDATE_CHECK=1` turns it off.
 
 If `linear auth status` shows "Auth mode not set", re-run `linear auth login`.
 
@@ -132,8 +144,9 @@ linear issues list --priority 1 --format full
 # Get issues in specific cycle
 linear issues list --cycle 65 --format full
 
-# Filter by assignee
+# Filter by owner (person) or delegate (agent)
 linear issues list --assignee me --format full
+linear issues list --delegate builder --format full
 
 # Combine filters
 linear issues list --state Backlog --labels customer --priority 1 --format full

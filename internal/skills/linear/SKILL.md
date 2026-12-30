@@ -28,8 +28,24 @@ Without these skills, you're only using basic commands. Install them to unlock f
 
 When you run `linear auth login`, you choose:
 
-- **User mode**: `--assignee me` assigns to your personal Linear account
-- **Agent mode**: `--assignee me` assigns to the OAuth app (delegate), visible as a separate entity
+- **User mode**: you are a person. `--assignee me` means you.
+- **Agent mode**: you are an agent. `--delegate me` means you.
+
+**If you are told "you are agent X"**, act as X with `--agent X` on each command, unless `LINEAR_AGENT` is already set:
+```bash
+linear auth list                                         # Stored agents (* = selected)
+linear i list --delegate me --state Todo --agent builder # Pull your tickets
+linear i update CEN-123 --state "In Progress" --agent builder
+linear i comment CEN-123 -b "Done: ..." --agent builder  # Shows as builder in Linear
+```
+If the CLI says the agent is unknown, stop and tell the user. Do not use another login.
+
+## Assign and Delegate
+
+- **Assignee** = the person who owns the issue. **Delegate** = the agent who works on it.
+- `linear i assign CEN-123 <person|me|none>` and `linear i delegate CEN-123 <agent|me|none>`
+- Delegating keeps the owner. If there is no owner, you (or your configured owner) become the owner.
+- An agent cannot use `--assignee me`. Use `--delegate me`.
 
 Check current mode:
 ```bash
@@ -45,12 +61,16 @@ linear auth status   # Shows: Mode: User or Mode: Agent
 linear init                              # Set default team (.linear.yaml)
 linear onboard                           # Show teams, states, quick reference
 linear auth login|logout|status          # OAuth authentication (sets user/agent mode)
+linear auth login --agent <name>         # Store a login for an agent
+linear auth list                         # List stored agents
 
 # Issues (alias: i)
 linear i list [flags]                    # List issues
 linear i get <ID>                        # Get details (CEN-123)
 linear i create <title> [flags]          # Create issue
 linear i update <ID> [flags]             # Update issue
+linear i assign <ID> <person>            # Set the owner (or none)
+linear i delegate <ID> <agent>           # Set the agent (or none)
 linear i comment <ID> -b "text"          # Add comment
 linear i react <ID> 👍                   # Add reaction
 
@@ -383,7 +403,8 @@ linear i list --creator me --team CEN
 - `-t, --team <KEY>` - Team (from init or manual)
 - `-s, --state <name>` - Workflow state
 - `-p, --priority <0-4>` - 0=none, 1=urgent, 2=high, 3=normal, 4=low
-- `-a, --assignee <email|me>` - Assign to user
+- `-a, --assignee <person|me|none>` - Person who owns the issue
+- `--delegate <agent|me|none>` - Agent who works on the issue
 - `-c, --cycle <number>` - Cycle number
 - `-P, --project <name>` - Project name
 - `-e, --estimate <points>` - Story points

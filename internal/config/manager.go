@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/joa23/linear-cli/internal/fileutil"
 	"gopkg.in/yaml.v3"
 )
 
@@ -18,6 +19,7 @@ type Config struct {
 	PollingInterval string                       `yaml:"polling_interval"`   // How often to check for updates (e.g., "60s")
 	Linear          LinearConfig                 `yaml:"linear,omitempty"`   // Global Linear OAuth credentials
 	Workspaces      map[string]WorkspaceConfig   `yaml:"workspaces,omitempty"` // Per-workspace configurations
+	Agents          map[string]AgentConfig       `yaml:"agents,omitempty"`     // Named agents, one Linear app each
 }
 
 // LinearConfig holds Linear OAuth credentials
@@ -72,6 +74,29 @@ func NewManager(configPath string) *Manager {
 // Why this order: Environment variables allow secure credential injection
 // in CI/CD and containerized environments without modifying config files.
 func (m *Manager) Load() (*Config, error) {
+	cfg, exists, err := m.loadFile()
+	if err != nil {
+		return nil, err
+	}
+	if exists {
+		m.applyEnvironmentOverrides(cfg)
+	}
+	return cfg, nil
+}
+
+// Update changes the configuration file. Values from the environment are not
+// part of the change, so they never end up in the file.
+func (m *Manager) Update(change func(*Config)) error {
+	cfg, _, err := m.loadFile()
+	if err != nil {
+		return err
+	}
+	change(cfg)
+	return m.Save(cfg)
+}
+
+// loadFile reads defaults plus the file, and reports whether the file exists
+func (m *Manager) loadFile() (*Config, bool, error) {
 	// Create default config
 	// Why these defaults: "info" provides useful output without being verbose,
 	// 60s polling is frequent enough for updates without overloading the API
@@ -84,28 +109,25 @@ func (m *Manager) Load() (*Config, error) {
 	// Check if config file exists with proper error handling
 	exists, err := m.ConfigExistsWithError()
 	if err != nil {
-		return nil, fmt.Errorf("failed to check config file existence: %w", err)
+		return nil, false, fmt.Errorf("failed to check config file existence: %w", err)
 	}
 	if !exists {
 		// File doesn't exist, return defaults
-		return cfg, nil
+		return cfg, false, nil
 	}
 	
 	// Read config file
 	data, err := os.ReadFile(m.configPath)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read config file: %w", err)
+		return nil, false, fmt.Errorf("failed to read config file: %w", err)
 	}
 	
 	// Parse YAML
 	if err := yaml.Unmarshal(data, cfg); err != nil {
-		return nil, fmt.Errorf("failed to parse config file: %w", err)
+		return nil, false, fmt.Errorf("failed to parse config file: %w", err)
 	}
 	
-	// Apply environment variable overrides
-	m.applyEnvironmentOverrides(cfg)
-	
-	return cfg, nil
+	return cfg, true, nil
 }
 
 // Save writes the configuration to file with secure permissions.
@@ -118,13 +140,6 @@ func (m *Manager) Load() (*Config, error) {
 // Why YAML: Human-readable format that's easy to edit manually,
 // supports comments, and handles complex nested structures well.
 func (m *Manager) Save(cfg *Config) error {
-	// Create directory if it doesn't exist
-	// 0700 ensures only the owner can access the config directory
-	dir := filepath.Dir(m.configPath)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return fmt.Errorf("failed to create config directory: %w", err)
-	}
-	
 	// Marshal config to YAML
 	data, err := yaml.Marshal(cfg)
 	if err != nil {
@@ -132,7 +147,7 @@ func (m *Manager) Save(cfg *Config) error {
 	}
 	
 	// Write to file with secure permissions
-	if err := os.WriteFile(m.configPath, data, 0600); err != nil {
+	if err := fileutil.WritePrivate(m.configPath, data); err != nil {
 		return fmt.Errorf("failed to write config file: %w", err)
 	}
 	

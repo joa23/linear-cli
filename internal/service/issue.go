@@ -28,7 +28,8 @@ func NewIssueService(client IssueClientOperations, formatter *format.Formatter) 
 type SearchFilters struct {
 	TeamID     string
 	ProjectID  string
-	AssigneeID string
+	AssigneeID string // Person: name, email, ID, "me" or "none"
+	DelegateID string // Agent: name, ID, "me" or "none"
 	CycleID    string
 	StateIDs   []string
 	LabelIDs   []string
@@ -103,13 +104,9 @@ func (s *IssueService) Search(filters *SearchFilters) (string, error) {
 		linearFilters.ProjectID = projectID
 	}
 
-	// Resolve assignee identifier if provided
-	if filters.AssigneeID != "" {
-		resolved, err := s.client.ResolveUserIdentifier(filters.AssigneeID)
-		if err != nil {
-			return "", fmt.Errorf("failed to resolve user '%s': %w", filters.AssigneeID, err)
-		}
-		linearFilters.AssigneeID = resolved.ID
+	// Resolve the owner and the agent
+	if err := applyOwnershipFilter(s.client, filters.AssigneeID, filters.DelegateID, linearFilters); err != nil {
+		return "", err
 	}
 
 	// Resolve cycle identifier if provided (requires team)
@@ -217,13 +214,9 @@ func (s *IssueService) SearchWithOutput(filters *SearchFilters, verbosity format
 		linearFilters.ProjectID = projectID
 	}
 
-	// Resolve assignee identifier if provided
-	if filters.AssigneeID != "" {
-		resolved, err := s.client.ResolveUserIdentifier(filters.AssigneeID)
-		if err != nil {
-			return "", fmt.Errorf("failed to resolve user '%s': %w", filters.AssigneeID, err)
-		}
-		linearFilters.AssigneeID = resolved.ID
+	// Resolve the owner and the agent
+	if err := applyOwnershipFilter(s.client, filters.AssigneeID, filters.DelegateID, linearFilters); err != nil {
+		return "", err
 	}
 
 	// Resolve cycle identifier if provided (requires team)
@@ -442,7 +435,8 @@ type CreateIssueInput struct {
 	Description string
 	TeamID      string
 	StateID     string
-	AssigneeID  string
+	AssigneeID  string // Person who owns the issue
+	DelegateID  string // Agent who works on the issue
 	ProjectID   string
 	ParentID    string
 	CycleID     string
@@ -489,15 +483,12 @@ func (s *IssueService) Create(input *CreateIssueInput, outputType format.OutputT
 		createInput.StateID = stateID
 	}
 
-	if input.AssigneeID != "" {
-		resolved, err := s.client.ResolveUserIdentifier(input.AssigneeID)
-		if err != nil {
-			return "", fmt.Errorf("failed to resolve user '%s': %w", input.AssigneeID, err)
-		}
-		// Linear's issueCreate only supports assigneeId (not delegateId),
-		// so we use the resolved user ID for both human users and OAuth apps.
-		createInput.AssigneeID = resolved.ID
+	ownership, err := resolveOwnership(s.client, optional(input.AssigneeID), optional(input.DelegateID), false)
+	if err != nil {
+		return "", err
 	}
+	createInput.AssigneeID = valueOrEmpty(ownership.assigneeID)
+	createInput.DelegateID = valueOrEmpty(ownership.delegateID)
 
 	if input.ProjectID != "" {
 		projectID, err := s.client.ResolveProjectIdentifier(input.ProjectID, teamID)
@@ -565,7 +556,8 @@ type UpdateIssueInput struct {
 	Title          *string
 	Description    *string
 	StateID        *string
-	AssigneeID     *string
+	AssigneeID     *string // Person who owns the issue; "none" clears it
+	DelegateID     *string // Agent who works on the issue; "none" clears it
 	ProjectID      *string
 	ParentID       *string
 	TeamID         *string
@@ -616,26 +608,12 @@ func (s *IssueService) Update(identifier string, input *UpdateIssueInput) (strin
 		linearInput.StateID = &stateID
 	}
 
-	// Resolve assignee if provided
-	if input.AssigneeID != nil {
-		if *input.AssigneeID == "" {
-			// Empty string means unassign
-			linearInput.AssigneeID = input.AssigneeID
-		} else {
-			resolved, err := s.client.ResolveUserIdentifier(*input.AssigneeID)
-			if err != nil {
-				return "", fmt.Errorf("failed to resolve user '%s': %w", *input.AssigneeID, err)
-			}
-			// Use delegateId for OAuth applications, assigneeId for human users
-			if resolved.IsApplication {
-				linearInput.DelegateID = &resolved.ID
-				empty := ""
-				linearInput.AssigneeID = &empty // Clear existing assignee when delegating
-			} else {
-				linearInput.AssigneeID = &resolved.ID
-			}
-		}
+	ownership, err := resolveOwnership(s.client, input.AssigneeID, input.DelegateID, issue.Assignee != nil)
+	if err != nil {
+		return "", err
 	}
+	linearInput.AssigneeID = ownership.assigneeID
+	linearInput.DelegateID = ownership.delegateID
 
 	if input.ProjectID != nil {
 		teamKey, _, err := identifiers.ParseIssueIdentifier(issue.Identifier)

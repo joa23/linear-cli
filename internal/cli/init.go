@@ -17,6 +17,7 @@ import (
 type ProjectConfig struct {
 	Team    string `yaml:"team"`
 	Project string `yaml:"project,omitempty"`
+	Agent   string `yaml:"agent,omitempty"` // name of a stored agent login; never a secret
 }
 
 const configFileName = ".linear.yaml"
@@ -91,7 +92,7 @@ func runInit() error {
 	fmt.Println()
 
 	// Write config file
-	config := ProjectConfig{Team: selectedTeam.Key}
+	config := projectConfigFor(selectedTeam.Key)
 	if err := writeConfig(config); err != nil {
 		return fmt.Errorf("failed to write config: %w", err)
 	}
@@ -120,6 +121,25 @@ func runInit() error {
 	fmt.Printf("  linear projects list\n")
 
 	return nil
+}
+
+// projectConfigFor returns the new settings for this folder. It keeps the
+// folder's agent, and its project if the team stays the same.
+func projectConfigFor(team string) ProjectConfig {
+	next := ProjectConfig{Team: team}
+	data, err := os.ReadFile(configFileName)
+	if err != nil {
+		return next
+	}
+	var current ProjectConfig
+	if yaml.Unmarshal(data, &current) != nil {
+		return next
+	}
+	next.Agent = current.Agent
+	if current.Team == team {
+		next.Project = current.Project
+	}
+	return next
 }
 
 func writeConfig(config ProjectConfig) error {

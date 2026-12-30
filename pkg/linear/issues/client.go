@@ -68,6 +68,11 @@ linear_create_issue("Task title", "Description", teams[0].id)`)
 						name
 						email
 					}
+					delegate {
+						id
+						name
+						email
+					}
 					creator {
 						id
 						name
@@ -114,6 +119,9 @@ linear_create_issue("Task title", "Description", teams[0].id)`)
 	}
 	if input.AssigneeID != "" {
 		gqlInput["assigneeId"] = input.AssigneeID
+	}
+	if input.DelegateID != "" {
+		gqlInput["delegateId"] = input.DelegateID
 	}
 	if input.ProjectID != "" {
 		gqlInput["projectId"] = input.ProjectID
@@ -193,6 +201,11 @@ func (ic *Client) GetIssue(issueID string) (*core.Issue, error) {
 					name
 				}
 				assignee {
+					id
+					name
+					email
+				}
+				delegate {
 					id
 					name
 					email
@@ -359,6 +372,11 @@ func (ic *Client) getIssueWithProjectContextInternal(issueID string) (*core.Issu
 					name
 					email
 				}
+				delegate {
+					id
+					name
+					email
+				}
 				creator {
 					id
 					name
@@ -513,6 +531,11 @@ func (ic *Client) getIssueWithParentContextInternal(issueID string) (*core.Issue
 					name
 				}
 				assignee {
+					id
+					name
+					email
+				}
+				delegate {
 					id
 					name
 					email
@@ -728,6 +751,11 @@ func (ic *Client) AssignIssue(issueID, assigneeID string) error {
 						name
 						email
 					}
+					delegate {
+						id
+						name
+						email
+					}
 					creator {
 						id
 						name
@@ -795,6 +823,11 @@ func (ic *Client) ListAssignedIssues(limit int) ([]core.Issue, error) {
 						name
 					}
 					assignee {
+						id
+						name
+						email
+					}
+					delegate {
 						id
 						name
 						email
@@ -873,6 +906,16 @@ func (ic *Client) ListAssignedIssues(limit int) ([]core.Issue, error) {
 	return response.Issues.Nodes, nil
 }
 
+// userFilter matches a role held by the given user, or an empty role for NoUser
+func userFilter(userID string) map[string]interface{} {
+	if userID == core.NoUser {
+		return map[string]interface{}{"null": true}
+	}
+	return map[string]interface{}{
+		"id": map[string]interface{}{"eq": userID},
+	}
+}
+
 // SearchIssuesEnhanced searches for issues with advanced filtering options
 // Why: Users need flexible search capabilities to find issues based on multiple
 // criteria like team, state, labels, assignee, priority, and date ranges.
@@ -898,6 +941,11 @@ func (ic *Client) SearchIssuesEnhanced(filters *core.IssueSearchFilters) (*core.
 						name
 					}
 					assignee {
+						id
+						name
+						email
+					}
+					delegate {
 						id
 						name
 						email
@@ -1032,11 +1080,12 @@ func (ic *Client) SearchIssuesEnhanced(filters *core.IssueSearchFilters) (*core.
 	
 	// Assignee filter
 	if filters.AssigneeID != "" {
-		filter["assignee"] = map[string]interface{}{
-			"id": map[string]interface{}{
-				"eq": filters.AssigneeID,
-			},
-		}
+		filter["assignee"] = userFilter(filters.AssigneeID)
+	}
+
+	// Delegate filter
+	if filters.DelegateID != "" {
+		filter["delegate"] = userFilter(filters.DelegateID)
 	}
 	
 	// Priority filter
@@ -1162,6 +1211,11 @@ func (ic *Client) BatchUpdateIssues(issueIDs []string, update core.BatchIssueUpd
 						name
 					}
 					assignee {
+						id
+						name
+						email
+					}
+					delegate {
 						id
 						name
 						email
@@ -1547,6 +1601,11 @@ func (ic *Client) GetIssueSimplified(issueID string) (*core.Issue, error) {
 					name
 					email
 				}
+				delegate {
+					id
+					name
+					email
+				}
 				creator {
 					id
 					name
@@ -1693,6 +1752,11 @@ func (ic *Client) UpdateIssue(issueID string, input core.UpdateIssueInput) (*cor
 						name
 					}
 					assignee {
+						id
+						name
+						email
+					}
+					delegate {
 						id
 						name
 						email

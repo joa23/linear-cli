@@ -17,6 +17,7 @@ type IssueSearchOptions struct {
 	State       string
 	Priority    int
 	Assignee    string
+	Delegate    string
 	Cycle       string
 	Labels      string
 	ExcludeLabels string
@@ -47,6 +48,7 @@ func newSearchCmd() *cobra.Command {
 		state    string
 		priority int
 		assignee string
+		delegate string
 		cycle    string
 		labels   string
 		excludeLabels string
@@ -86,7 +88,8 @@ STANDARD FILTERS (issues only):
 - --team <KEY> - Filter by team (uses .linear.yaml default)
 - --state <name> - Filter by workflow state
 - --priority <0-4> - Filter by priority (0=none, 1=urgent, 4=low)
-- --assignee <email> - Filter by assignee
+- --assignee <person> - Filter by owner (name, email, me, none)
+- --delegate <agent> - Filter by agent (name, me, none)
 - --cycle <number> - Filter by cycle
 - --labels <names> - Filter by labels (comma-separated)
 
@@ -172,6 +175,7 @@ TIP: Use --format full for detailed output with descriptions.`,
 					State:         state,
 					Priority:      priority,
 					Assignee:      assignee,
+					Delegate:      delegate,
 					Cycle:         cycle,
 					Labels:        labels,
 					ExcludeLabels: excludeLabels,
@@ -210,7 +214,8 @@ TIP: Use --format full for detailed output with descriptions.`,
 	cmd.Flags().StringVarP(&project, "project", "P", "", ProjectFlagDescription)
 	cmd.Flags().StringVar(&state, "state", "", "Filter by state (comma-separated)")
 	cmd.Flags().IntVar(&priority, "priority", 0, "Filter by priority (0=none, 1=urgent, 2=high, 3=normal, 4=low)")
-	cmd.Flags().StringVarP(&assignee, "assignee", "a", "", "Filter by assignee")
+	cmd.Flags().StringVarP(&assignee, "assignee", "a", "", AssigneeFlagDescription)
+	cmd.Flags().StringVar(&delegate, "delegate", "", DelegateFlagDescription)
 	cmd.Flags().StringVarP(&cycle, "cycle", "c", "", "Filter by cycle")
 	cmd.Flags().StringVarP(&labels, "labels", "l", "", "Filter by labels (comma-separated)")
 	cmd.Flags().StringVarP(&excludeLabels, "exclude-labels", "L", "", "Exclude issues with these labels (comma-separated)")
@@ -262,6 +267,7 @@ func searchIssues(deps *Dependencies, opts IssueSearchOptions) error {
 		StateIDs:   nil,
 		Priority:   nil,
 		AssigneeID: opts.Assignee,
+		DelegateID: opts.Delegate,
 		CycleID:    opts.Cycle,
 		LabelIDs:   nil,
 		SearchTerm: opts.TextQuery,
@@ -308,6 +314,7 @@ func searchIssues(deps *Dependencies, opts IssueSearchOptions) error {
 			StateIDs:    filters.StateIDs,
 			Priority:    filters.Priority,
 			AssigneeID:  opts.Assignee,
+			DelegateID:  opts.Delegate,
 			CycleID:     opts.Cycle,
 			LabelIDs:    filters.LabelIDs,
 			BlockedBy:   opts.BlockedBy,

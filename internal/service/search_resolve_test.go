@@ -45,6 +45,7 @@ func (m *mockIssueClient) SearchIssues(filters *core.IssueSearchFilters) (*core.
 func (m *mockIssueClient) ResolveTeamIdentifier(key string) (string, error) {
 	return m.resolveTeamResult, m.resolveTeamErr
 }
+func (m *mockIssueClient) AgentOwner() string { return "" }
 func (m *mockIssueClient) ResolveUserIdentifier(name string) (*linear.ResolvedUser, error) {
 	return &linear.ResolvedUser{ID: "user-uuid"}, nil
 }

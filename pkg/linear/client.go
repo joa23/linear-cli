@@ -48,6 +48,10 @@ type Client struct {
 	// authMode stores how the user authenticated: "user", "agent", or "" (legacy token)
 	// When "agent", "me" resolution uses delegateId instead of assigneeId
 	authMode string
+
+	// agentOwner is the person who owns issues that this agent delegates
+	// when they have no owner. Empty for people and unnamed agents.
+	agentOwner string
 }
 
 // NewClient creates a new Linear API client with all sub-clients initialized
@@ -139,7 +143,37 @@ func NewClientWithTokenPath(tokenPath string) *Client {
 		provider = token.NewStaticProvider(apiToken)
 	}
 
-	// Create base client with provider
+	return newClientWithProvider(provider, apiToken, authMode)
+}
+
+// AgentLogin identifies one named agent: its Linear app and stored token
+type AgentLogin struct {
+	TokenPath    string
+	ClientID     string
+	ClientSecret string
+	Owner        string // person who owns issues this agent delegates without an owner
+}
+
+// NewAgentClient creates a client that acts as a named agent. It uses only the
+// given login and ignores LINEAR_* environment variables.
+func NewAgentClient(login AgentLogin) *Client {
+	storage := token.NewStorage(login.TokenPath)
+	handler := oauth.NewHandlerWithClient(login.ClientID, login.ClientSecret, core.GetSharedHTTPClient())
+
+	apiToken := "" // empty until the first request gets a token
+	if exists, err := storage.TokenExistsWithError(); err == nil && exists {
+		if data, err := storage.LoadTokenData(); err == nil {
+			apiToken = data.AccessToken
+		}
+	}
+
+	client := newClientWithProvider(token.NewAgentProvider(storage, handler.RequestAgentToken), apiToken, "agent")
+	client.agentOwner = login.Owner
+	return client
+}
+
+// newClientWithProvider builds a client with all its sub-clients
+func newClientWithProvider(provider token.TokenProvider, apiToken, authMode string) *Client {
 	base := core.NewBaseClientWithProvider(provider)
 
 	// Initialize the main client with all sub-clients
@@ -195,6 +229,12 @@ func (c *Client) GetBase() *core.BaseClient {
 // When true, "me" resolution will use delegateId instead of assigneeId
 func (c *Client) IsAgentMode() bool {
 	return c.authMode == "agent"
+}
+
+// AgentOwner returns the name or email of the person who owns this agent's
+// issues by default, or "" when none is configured
+func (c *Client) AgentOwner() string {
+	return c.agentOwner
 }
 
 // GetAuthMode returns the authentication mode: "user", "agent", or "" (legacy token)
@@ -300,6 +340,16 @@ func (c *Client) UpdateIssueState(identifierOrID, stateID string) error {
 	return c.Issues.UpdateIssueState(issueID, stateID)
 }
 
+// errAgentAsAssignee explains that agents are delegates, not assignees
+func errAgentAsAssignee(name string) error {
+	return &core.ValidationError{
+		Field:  "assigneeId",
+		Value:  name,
+		Reason: "is an agent; set DelegateID instead",
+	}
+}
+
+// AssignIssue sets the person who owns the issue. It never changes the delegate.
 func (c *Client) AssignIssue(identifierOrID, assigneeNameOrEmail string) error {
 	// Resolve issue identifier to UUID if needed
 	issueID := identifierOrID
@@ -326,13 +376,8 @@ func (c *Client) AssignIssue(identifierOrID, assigneeNameOrEmail string) error {
 		return err
 	}
 
-	// For OAuth applications, use UpdateIssue with delegateId
 	if resolved.IsApplication {
-		input := core.UpdateIssueInput{
-			DelegateID: &resolved.ID,
-		}
-		_, err := c.Issues.UpdateIssue(issueID, input)
-		return err
+		return errAgentAsAssignee(assigneeNameOrEmail)
 	}
 
 	return c.Issues.AssignIssue(issueID, resolved.ID)
@@ -387,18 +432,15 @@ func (c *Client) UpdateIssue(identifierOrID string, input core.UpdateIssueInput)
 	}
 
 	// Resolve AssigneeID (name/email to UUID)
-	// Use delegateId for OAuth applications, assigneeId for human users
 	if input.AssigneeID != nil && *input.AssigneeID != "" && !identifiers.IsUUID(*input.AssigneeID) {
 		resolved, err := c.resolver.ResolveUser(*input.AssigneeID)
 		if err != nil {
 			return nil, err
 		}
 		if resolved.IsApplication {
-			input.DelegateID = &resolved.ID
-			input.AssigneeID = nil // Clear assigneeId when using delegateId
-		} else {
-			input.AssigneeID = &resolved.ID
+			return nil, errAgentAsAssignee(*input.AssigneeID)
 		}
+		input.AssigneeID = &resolved.ID
 	}
 
 	// Resolve ParentID (identifier to UUID)

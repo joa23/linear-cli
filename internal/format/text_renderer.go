@@ -78,16 +78,8 @@ func (r *TextRenderer) issueCompact(issue *core.Issue) string {
 	// Line 1: Identifier [State] Title
 	b.WriteString(fmtSprintf("%s [%s] %s\n", issue.Identifier, issue.State.Name, issue.Title))
 
-	// Line 2: Metadata (assignee/delegate, priority, estimate, cycle)
-	var meta []string
-
-	if issue.Assignee != nil {
-		meta = append(meta, "@"+issue.Assignee.Name)
-	} else if issue.Delegate != nil {
-		meta = append(meta, "Delegate:"+issue.Delegate.Name)
-	} else {
-		meta = append(meta, "Unassigned")
-	}
+	// Line 2: Metadata (assignee, delegate, priority, estimate, cycle)
+	meta := ownershipLabels(issue)
 
 	if pLabel := priorityLabel(issue.Priority); pLabel != "" {
 		meta = append(meta, pLabel)

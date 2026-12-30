@@ -104,6 +104,7 @@ func (tc *Client) GetViewer() (*core.User, error) {
 				email
 				displayName
 				avatarUrl
+				app
 				createdAt
 				isMe
 			}
@@ -150,6 +151,7 @@ func (tc *Client) ListUsers(filter *core.UserFilter) ([]core.User, error) {
 							displayName
 							email
 							avatarUrl
+							app
 							active
 							admin
 							createdAt
@@ -202,6 +204,7 @@ func (tc *Client) ListUsers(filter *core.UserFilter) ([]core.User, error) {
 						displayName
 						email
 						avatarUrl
+						app
 						active
 						admin
 						createdAt
@@ -219,6 +222,7 @@ func (tc *Client) ListUsers(filter *core.UserFilter) ([]core.User, error) {
 						displayName
 						email
 						avatarUrl
+						app
 						active
 						admin
 						createdAt
@@ -275,6 +279,7 @@ func (tc *Client) ListUsersWithPagination(filter *core.UserFilter) (*core.ListUs
 							displayName
 							email
 							avatarUrl
+							app
 							active
 							admin
 							createdAt
@@ -340,6 +345,7 @@ func (tc *Client) ListUsersWithPagination(filter *core.UserFilter) (*core.ListUs
 						displayName
 						email
 						avatarUrl
+						app
 						active
 						admin
 						createdAt
@@ -361,6 +367,7 @@ func (tc *Client) ListUsersWithPagination(filter *core.UserFilter) (*core.ListUs
 						displayName
 						email
 						avatarUrl
+						app
 						active
 						admin
 						createdAt
@@ -413,6 +420,7 @@ func (tc *Client) GetUser(userID string) (*core.User, error) {
 				displayName
 				email
 				avatarUrl
+				app
 				active
 				admin
 				createdAt
@@ -462,6 +470,7 @@ func (tc *Client) GetUserByEmail(email string) (*core.User, error) {
 					displayName
 					email
 					avatarUrl
+					app
 					active
 					admin
 					createdAt
@@ -505,16 +514,18 @@ func (tc *Client) GetUserByEmail(email string) (*core.User, error) {
 	return &response.Users.Nodes[0], nil
 }
 
-// ListUsersWithDisplayNameFilter retrieves users by displayName filter with optional active status
-// Why: Efficient server-side filtering for user name resolution. Uses displayName filter
-// to avoid downloading all users when searching by name.
-func (tc *Client) ListUsersWithDisplayNameFilter(displayName string, activeOnly *bool, limit int) ([]core.User, error) {
+// ListUsersWithDisplayNameFilter retrieves users whose name or displayName contains
+// the given text (ignoring case), with optional active status
+// Why: Efficient server-side filtering for user name resolution, to avoid downloading all users when searching by name.
+func (tc *Client) ListUsersWithDisplayNameFilter(name string, activeOnly *bool, limit int) ([]core.User, error) {
 	// Build filter object
 	filter := make(map[string]interface{})
 
-	// Add displayName filter using contains for fuzzy matching
-	filter["displayName"] = map[string]interface{}{
-		"contains": displayName,
+	// Match the full name or the handle; the two can differ completely
+	contains := map[string]interface{}{"containsIgnoreCase": name}
+	filter["or"] = []interface{}{
+		map[string]interface{}{"name": contains},
+		map[string]interface{}{"displayName": contains},
 	}
 
 	// Add active filter if specified
@@ -533,6 +544,7 @@ func (tc *Client) ListUsersWithDisplayNameFilter(displayName string, activeOnly 
 					displayName
 					email
 					avatarUrl
+					app
 					active
 					admin
 					createdAt

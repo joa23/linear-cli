@@ -28,6 +28,7 @@ func newAuthCmd() *cobra.Command {
 		newLoginCmd(),
 		newLogoutCmd(),
 		newStatusCmd(),
+		newAgentListCmd(),
 	)
 
 	return authCmd
@@ -40,11 +41,29 @@ func newLoginCmd() *cobra.Command {
 		Long: `Authenticate with Linear using OAuth2. Opens your browser for authorization.
 
 You'll choose an authentication mode:
-  - User mode:  --assignee me assigns to your personal account
-  - Agent mode: --assignee me assigns to the OAuth app (delegate)
+  - User mode:  --assignee me means you
+  - Agent mode: --delegate me means the agent
+
+To store a login for a named agent, add --agent. This needs no browser: it asks
+for the client ID and secret of a Linear app that has client credentials tokens
+turned on, and for the person who owns the agent's issues. Repeat it for as many
+agents as you want.
 
 Run 'linear auth status' to check your current mode.`,
+		Example: `  # Your own login
+  linear auth login
+
+  # Store an agent, then use it
+  linear auth login --agent builder
+  linear issues list --delegate me --agent builder`,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			agent, err := selectedAgent(agentFlag)
+			if err != nil {
+				return err
+			}
+			if agent != "" {
+				return loginAgent(agent, bufio.NewReader(os.Stdin), verifyAgentLogin)
+			}
 			return handleLogin()
 		},
 	}
@@ -56,6 +75,13 @@ func newLogoutCmd() *cobra.Command {
 		Short: "Log out from Linear",
 		Long:  "Remove stored Linear credentials from your system.",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			agent, err := selectedAgent(agentFlag)
+			if err != nil {
+				return err
+			}
+			if agent != "" {
+				return logoutAgent(agent)
+			}
 			return handleLogout()
 		},
 	}
@@ -67,10 +93,17 @@ func newStatusCmd() *cobra.Command {
 		Short: "Check Linear authentication status",
 		Long: `Display your current Linear authentication status and user information.
 
-Shows your auth mode which determines how --assignee me behaves:
-  - User mode:  assigns to your personal account
-  - Agent mode: assigns to the OAuth app (delegate)`,
+Shows your auth mode, which determines what 'me' means:
+  - User mode:  --assignee me means you
+  - Agent mode: --delegate me means the agent`,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			agent, err := selectedAgent(agentFlag)
+			if err != nil {
+				return err
+			}
+			if agent != "" {
+				return printAgentStatus(agent)
+			}
 			return handleStatus()
 		},
 	}
@@ -149,7 +182,7 @@ func handleLogin() error {
 	tokenResponse, err := oauthHandler.HandleCallbackWithFullResponse(portStr, state)
 	if err != nil {
 		if strings.Contains(err.Error(), "address already in use") {
-			return fmt.Errorf("port %d is already in use.\n\nTo fix this:\n  1. Find the process using port %d: lsof -i :%d\n  2. Kill it, or wait and try again\n  3. Or use a different port: linear auth login --port <PORT>", port, port, port)
+			return fmt.Errorf("port %d is already in use.\n\nTo fix this:\n  1. Find the process using port %d: lsof -i :%d\n  2. Kill it, or wait and try again\n  3. Or change the port in ~/.config/linear/config.yaml", port, port, port)
 		}
 		return fmt.Errorf("OAuth callback failed: %w", err)
 	}
@@ -360,9 +393,9 @@ func handleStatus() error {
 		if tokenSource == "file" {
 			switch authMode {
 			case "agent":
-				fmt.Println("Mode: Agent (--assignee me uses delegate)")
+				fmt.Println("Mode: Agent (--delegate me means this agent)")
 			case "user":
-				fmt.Println("Mode: User (--assignee me uses assignee)")
+				fmt.Println("Mode: User (--assignee me means you)")
 			default:
 				fmt.Println("\n⚠️  Auth mode not set. Run 'linear auth login' to configure.")
 			}

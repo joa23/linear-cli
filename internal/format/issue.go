@@ -102,22 +102,28 @@ func (f *Formatter) issueMinimal(issue *core.Issue) string {
 	return fmtSprintf("%s [%s] %s", issue.Identifier, state, truncate(issue.Title, 60))
 }
 
+// ownershipLabels names the person who owns the issue and, if there is one,
+// the agent who works on it
+func ownershipLabels(issue *core.Issue) []string {
+	owner := "Unassigned"
+	if issue.Assignee != nil {
+		owner = "@" + issue.Assignee.Name
+	}
+	labels := []string{owner}
+	if issue.Delegate != nil {
+		labels = append(labels, "Delegate:"+issue.Delegate.Name)
+	}
+	return labels
+}
+
 func (f *Formatter) issueCompact(issue *core.Issue) string {
 	var b strings.Builder
 
 	// Line 1: Identifier [State] Title
 	b.WriteString(fmtSprintf("%s [%s] %s\n", issue.Identifier, issue.State.Name, issue.Title))
 
-	// Line 2: Metadata (assignee/delegate, priority, estimate, cycle)
-	var meta []string
-
-	if issue.Assignee != nil {
-		meta = append(meta, "@"+issue.Assignee.Name)
-	} else if issue.Delegate != nil {
-		meta = append(meta, "Delegate:"+issue.Delegate.Name)
-	} else {
-		meta = append(meta, "Unassigned")
-	}
+	// Line 2: Metadata (assignee, delegate, priority, estimate, cycle)
+	meta := ownershipLabels(issue)
 
 	if pLabel := priorityLabel(issue.Priority); pLabel != "" {
 		meta = append(meta, pLabel)
@@ -186,10 +192,11 @@ func writeIssueBody(b *strings.Builder, issue *core.Issue) {
 
 	if issue.Assignee != nil {
 		b.WriteString(fmtSprintf("Assignee: %s <%s>\n", issue.Assignee.Name, issue.Assignee.Email))
-	} else if issue.Delegate != nil {
-		b.WriteString(fmtSprintf("Delegate: %s <%s>\n", issue.Delegate.Name, issue.Delegate.Email))
 	} else {
 		b.WriteString("Assignee: Unassigned\n")
+	}
+	if issue.Delegate != nil {
+		b.WriteString(fmtSprintf("Delegate: %s <%s>\n", issue.Delegate.Name, issue.Delegate.Email))
 	}
 
 	if pLabel := priorityLabel(issue.Priority); pLabel != "" {

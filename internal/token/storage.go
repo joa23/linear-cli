@@ -3,6 +3,7 @@ package token
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/joa23/linear-cli/internal/fileutil"
 	"os"
 	"path/filepath"
 	"time"
@@ -50,17 +51,10 @@ func (s *Storage) SaveToken(token string) error {
 		return fmt.Errorf("invalid token: %w", err)
 	}
 
-	// Ensure directory exists with secure permissions
-	// 0700 = rwx------ (only owner can read, write, or access directory)
-	dir := filepath.Dir(s.tokenPath)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return fmt.Errorf("failed to create token directory: %w", err)
-	}
-
 	// Write token with secure permissions
 	// 0600 = rw------- (only owner can read or write the file)
-	// WriteFile is atomic - it writes to a temp file then renames
-	if err := os.WriteFile(s.tokenPath, []byte(sanitized), 0600); err != nil {
+	// WritePrivate is atomic - it writes to a temp file then renames
+	if err := fileutil.WritePrivate(s.tokenPath, []byte(sanitized)); err != nil {
 		return fmt.Errorf("failed to write token file: %w", err)
 	}
 
@@ -179,12 +173,6 @@ func (s *Storage) SaveTokenData(data *TokenData) error {
 		data.RefreshToken = SanitizeToken(data.RefreshToken)
 	}
 
-	// Ensure directory exists with secure permissions
-	dir := filepath.Dir(s.tokenPath)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return fmt.Errorf("failed to create token directory: %w", err)
-	}
-
 	// Marshal to JSON with indentation for human readability
 	jsonData, err := json.MarshalIndent(data, "", "  ")
 	if err != nil {
@@ -192,7 +180,7 @@ func (s *Storage) SaveTokenData(data *TokenData) error {
 	}
 
 	// Write with secure permissions (0600 = rw-------)
-	if err := os.WriteFile(s.tokenPath, jsonData, 0600); err != nil {
+	if err := fileutil.WritePrivate(s.tokenPath, jsonData); err != nil {
 		return fmt.Errorf("failed to write token file: %w", err)
 	}
 

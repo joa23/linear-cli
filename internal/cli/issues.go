@@ -24,6 +24,8 @@ func newIssuesCmd() *cobra.Command {
 		newIssuesGetCmd(),
 		newIssuesCreateCmd(),
 		newIssuesUpdateCmd(),
+		newIssuesAssignCmd(),
+		newIssuesDelegateCmd(),
 		newIssuesCommentCmd(),
 		newIssuesCommentsCmd(),
 		newIssuesSlugCmd(),
@@ -45,6 +47,7 @@ func newIssuesListCmd() *cobra.Command {
 		state      string
 		priority   string
 		assignee   string
+		delegate string
 		cycle      string
 		labels     string
 		excludeLabels string
@@ -94,8 +97,11 @@ TIP: Use --format full for detailed output, --format minimal for concise output.
   # JSON output for scripting
   linear issues list --output json | jq '.[] | select(.priority == 1)'
 
-  # Filter by assignee
+  # Issues you own
   linear issues list --assignee me
+
+  # Issues an agent works on (an agent uses 'me' for its own)
+  linear issues list --delegate builder
 
   # Filter by state with minimal JSON
   linear issues list --state Backlog --format minimal --output json`,
@@ -160,6 +166,7 @@ TIP: Use --format full for detailed output, --format minimal for concise output.
 			if assignee != "" {
 				filters.AssigneeID = assignee
 			}
+			filters.DelegateID = delegate
 			if cycle != "" {
 				filters.CycleID = cycle
 			}
@@ -203,7 +210,8 @@ TIP: Use --format full for detailed output, --format minimal for concise output.
 	cmd.Flags().StringVarP(&project, "project", "P", "", ProjectFlagDescription)
 	cmd.Flags().StringVar(&state, "state", "", "Filter by workflow state (comma-separated, e.g., 'Backlog,Todo,In Progress')")
 	cmd.Flags().StringVar(&priority, "priority", "", "Filter by priority: 0-4 or none/urgent/high/normal/low")
-	cmd.Flags().StringVarP(&assignee, "assignee", "a", "", "Filter by assignee (email or 'me')")
+	cmd.Flags().StringVarP(&assignee, "assignee", "a", "", AssigneeFlagDescription)
+	cmd.Flags().StringVar(&delegate, "delegate", "", DelegateFlagDescription)
 	cmd.Flags().StringVarP(&cycle, "cycle", "c", "", "Filter by cycle (number, 'current', or 'next')")
 	cmd.Flags().StringVarP(&labels, "labels", "l", "", "Filter by labels (comma-separated)")
 	cmd.Flags().StringVarP(&excludeLabels, "exclude-labels", "L", "", "Exclude issues with these labels (comma-separated)")
@@ -290,6 +298,7 @@ func newIssuesCreateCmd() *cobra.Command {
 		cycle       string
 		project     string
 		assignee    string
+		delegate string
 		dueDate     string
 		parent      string
 		dependsOn   string
@@ -422,6 +431,7 @@ TIP: Run 'linear init' first to set default team.`,
 			if assignee != "" {
 				input.AssigneeID = assignee
 			}
+			input.DelegateID = delegate
 			if dueDate != "" {
 				input.DueDate = dueDate
 			}
@@ -459,7 +469,8 @@ TIP: Run 'linear init' first to set default team.`,
 	cmd.Flags().StringVarP(&labels, "labels", "l", "", "Comma-separated label names/IDs")
 	cmd.Flags().StringVarP(&cycle, "cycle", "c", "", "Cycle number or name (e.g., 'current', 'next')")
 	cmd.Flags().StringVarP(&project, "project", "P", "", ProjectFlagDescription)
-	cmd.Flags().StringVarP(&assignee, "assignee", "a", "", "Assignee name or email (use 'me' for yourself)")
+	cmd.Flags().StringVarP(&assignee, "assignee", "a", "", AssigneeFlagDescription)
+	cmd.Flags().StringVar(&delegate, "delegate", "", DelegateFlagDescription)
 	cmd.Flags().StringVar(&dueDate, "due", "", "Due date YYYY-MM-DD")
 	cmd.Flags().StringVar(&parent, "parent", "", "Parent issue ID (for sub-issues)")
 	cmd.Flags().StringVar(&dependsOn, "depends-on", "", "Comma-separated issue IDs this depends on")
@@ -484,6 +495,7 @@ func newIssuesUpdateCmd() *cobra.Command {
 		cycle        string
 		project      string
 		assignee     string
+		delegate string
 		dueDate      string
 		parent       string
 		dependsOn    string
@@ -511,6 +523,9 @@ LABEL MODES:
 
   # Assign to yourself
   linear issues update CEN-123 --assignee me
+
+  # Give the work to an agent; the owner stays the same
+  linear issues update CEN-123 --delegate builder
 
   # Replace all labels (existing labels are removed)
   linear issues update CEN-123 --labels "backend,security"
@@ -544,7 +559,7 @@ LABEL MODES:
 			hasFlags := title != "" || description != "" || state != "" ||
 				priority != "" || estimate != "" || labels != "" ||
 				addLabels != "" || removeLabels != "" ||
-				cycle != "" || project != "" || assignee != "" ||
+				cycle != "" || project != "" || assignee != "" || delegate != "" ||
 				dueDate != "" || parent != "" || dependsOn != "" || blockedBy != "" ||
 				len(attachFiles) > 0
 
@@ -618,6 +633,9 @@ LABEL MODES:
 			if assignee != "" {
 				input.AssigneeID = &assignee
 			}
+			if delegate != "" {
+				input.DelegateID = &delegate
+			}
 			if dueDate != "" {
 				input.DueDate = &dueDate
 			}
@@ -655,7 +673,8 @@ LABEL MODES:
 	cmd.Flags().StringVar(&removeLabels, "remove-labels", "", "Remove specific labels without affecting others (comma-separated)")
 	cmd.Flags().StringVarP(&cycle, "cycle", "c", "", "Update cycle number or name")
 	cmd.Flags().StringVarP(&project, "project", "P", "", ProjectFlagDescription)
-	cmd.Flags().StringVarP(&assignee, "assignee", "a", "", "Update assignee name or email (use 'me' for yourself)")
+	cmd.Flags().StringVarP(&assignee, "assignee", "a", "", AssigneeFlagDescription)
+	cmd.Flags().StringVar(&delegate, "delegate", "", DelegateFlagDescription)
 	cmd.Flags().StringVar(&dueDate, "due", "", "Update due date YYYY-MM-DD")
 	cmd.Flags().StringVar(&parent, "parent", "", "Update parent issue")
 	cmd.Flags().StringVar(&dependsOn, "depends-on", "", "Update dependencies (comma-separated issue IDs)")

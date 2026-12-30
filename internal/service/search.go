@@ -32,7 +32,8 @@ type SearchOptions struct {
 	ProjectID  string
 	StateIDs   []string
 	Priority   *int
-	AssigneeID string
+	AssigneeID string // Person: name, email, ID, "me" or "none"
+	DelegateID string // Agent: name, ID, "me" or "none"
 	CycleID    string
 	LabelIDs   []string
 
@@ -100,13 +101,9 @@ func (s *SearchService) searchIssues(opts *SearchOptions) (string, error) {
 		filters.ProjectID = projectID
 	}
 
-	// Resolve assignee identifier if provided
-	if opts.AssigneeID != "" {
-		resolved, err := s.client.ResolveUserIdentifier(opts.AssigneeID)
-		if err != nil {
-			return "", fmt.Errorf("failed to resolve user '%s': %w", opts.AssigneeID, err)
-		}
-		filters.AssigneeID = resolved.ID
+	// Resolve the owner and the agent
+	if err := applyOwnershipFilter(s.client, opts.AssigneeID, opts.DelegateID, filters); err != nil {
+		return "", err
 	}
 
 	// Resolve cycle identifier if provided (requires team)

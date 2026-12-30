@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking for agents:** `--assignee` now accepts only people. An agent that used `--assignee me` must use `--delegate me`; the error says so. Nothing changes for `--assignee me` when you are logged in as a person.
+- Assigning an agent no longer removes the owner of the issue. Delegating an issue without an owner makes you the owner, or the owner configured for the agent.
+- Issue text shows both the assignee and the delegate. It showed only one before.
+- Go library: `Client.AssignIssue` and `Client.UpdateIssue` return an error if the assignee is an agent, instead of setting the delegate. Set `DelegateID`.
+
+### Added
+
+- `issues assign` and `issues delegate` set the person who owns an issue and the agent who works on it.
+- `--delegate` on `issues list`, `issues create`, `issues update` and `search`. `none` works for `--assignee` and `--delegate`.
+- Named agents: `auth login --agent <name>` stores any number of agent logins without a browser. Select one with `--agent`, `LINEAR_AGENT`, or `agent:` in `.linear.yaml`. `auth list` shows them.
+- A notice when a newer version is available, at most once a day. `LINEAR_NO_UPDATE_CHECK=1` turns it off.
+
+### Fixed
+
+- Agents could not find issues delegated to them: `issues list` checked only the assignee.
+- `--assignee none` searched for a user named "none".
+- Users are found by full name as well as by handle, ignoring upper and lower case. An exact match wins over partial ones.
+- `issues list` and `search` never returned the delegate of an issue.
+- `linear init` no longer removes other settings from `.linear.yaml`.
+- Login files are replaced in one step, so parallel sessions never read a half-written file.
+
 ## [1.11.0] - 2026-09-13
 
 ### Added

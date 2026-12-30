@@ -63,6 +63,8 @@ linear auth logout
 linear auth login
 ```
 
+The CLI checks for a new version once a day and prints a short notice on stderr. To turn this off, set `LINEAR_NO_UPDATE_CHECK=1`.
+
 **Other installation methods:** See [Installation](#installation) below for manual download options.
 
 **Authentication setup:** See [Authentication](#authentication) for OAuth configuration details.
@@ -155,14 +157,14 @@ You'll be prompted to choose an authentication mode:
 
 **Personal Use** - Authenticate as yourself
 - Your actions appear under your Linear account
-- `--assignee me` assigns to your personal account
+- `--assignee me` means you
 - For personal task management
 
 **Agent/App** - Authenticate as an agent
 - Agent appears as a separate entity in Linear
-- `--assignee me` assigns to the agent (uses delegate field)
+- `--delegate me` means the agent
 - Requires admin approval to install
-- Agent can be @mentioned and assigned issues
+- Agent can be @mentioned and delegated issues
 - For automation, bots, and integrations
 
 ### OAuth Setup
@@ -185,6 +187,8 @@ During login, you'll be prompted for:
 Credentials (including port) are saved to `~/.config/linear/config.yaml`.
 
 #### Agent Mode Setup
+
+This makes an agent your only login. To use several agents, or an agent next to your own login, see [Many agents on one computer](#many-agents-on-one-computer).
 
 For agent/automation use (bots, CI/CD, integrations):
 
@@ -213,20 +217,56 @@ For agent/automation use (bots, CI/CD, integrations):
    - Go to Linear → Settings → Installed Applications
    - Approve the pending installation
 
-Once approved, the agent can be @mentioned and assigned issues like any team member.
+Once approved, the agent can be @mentioned and delegated issues.
+
+### Many agents on one computer
+
+Each agent has its own login, so its comments and changes show under its own name in Linear. Store as many as you want.
+
+**Once per agent:**
+
+1. In Linear, create an app with the agent's name (Settings → API → OAuth Applications → New).
+2. Turn on client credentials tokens for the app. A workspace admin may have to approve it.
+3. The agent sees public teams. Give it access to private teams in Linear if it needs them.
+4. Store the login. This needs no browser:
+   ```bash
+   linear auth login --agent builder
+   ```
+   It asks for the client ID, the client secret, and the person who owns the agent's issues.
+
+**Then select an agent**, in this order of priority:
+
+```bash
+linear issues list --delegate me --agent builder   # 1. For one command
+export LINEAR_AGENT=builder                        # 2. For one terminal
+                                                   # 3. For one folder: "agent: builder" in .linear.yaml
+linear issues list --agent none                    # Your own login, whatever is selected
+```
+
+Run one Claude Code session per agent:
+
+```bash
+LINEAR_AGENT=builder claude     # Terminal 1: "Pull your tickets"
+LINEAR_AGENT=reviewer claude    # Terminal 2: "Pull your tickets"
+```
+
+An unknown agent name is an error. The CLI never falls back to your own login. When an agent is selected, `LINEAR_API_KEY`, `LINEAR_CLIENT_ID` and `LINEAR_CLIENT_SECRET` are ignored.
+
+Agent settings, including the client secret, are in `~/.config/linear/config.yaml`. Only your user can read this file.
 
 ### Other Auth Commands
 
 ```bash
 linear auth status   # Check login status and auth mode
 linear auth logout   # Remove credentials
+linear auth list     # List stored agents (never shows secrets)
 ```
 
 The status command shows your current auth mode:
 ```
 ✅ Logged in to Linear
 User: Your Name (email@example.com)
-Mode: Agent (--assignee me uses delegate)
+Mode: Agent (--delegate me means this agent)
 ```
 
 ---
@@ -463,11 +503,33 @@ This pattern enables:
 - **Agent farming**: Multiple scripts can write to the task folder, coordinating work for one or more Claude sessions
 - **Linear as state machine**: External coordination layer - scripts inject, Claude executes
 
+### Assign and delegate
+
+An issue has two roles, as in Linear:
+
+- **Assignee** - a person, who owns the issue
+- **Delegate** - an agent, who does the work
+
+```bash
+linear issues assign ENG-123 anna@company.com   # Set the owner ('none' removes the owner)
+linear issues delegate ENG-123 builder          # Set the agent ('none' removes the agent)
+
+linear issues list --assignee me                # Issues you own
+linear issues list --delegate builder           # Issues an agent works on
+linear issues create "Fix login" --assignee me --delegate builder
+```
+
+`--assignee` and `--delegate` work on `issues list`, `issues create`, `issues update` and `search`.
+
+- `assign` never changes the agent. `delegate` never replaces an existing owner.
+- If you delegate an issue that has no owner, you become the owner. If an agent does it, the owner is the person configured for that agent.
+- `me` is the current login: `--assignee me` for a person, `--delegate me` for an agent.
+
 ### Issues
 
 ```bash
 # Basic operations
-linear issues list                           # List your assigned issues
+linear issues list                           # List issues in your team
 linear issues get ENG-123                    # Get issue details
 
 # Filter by project
