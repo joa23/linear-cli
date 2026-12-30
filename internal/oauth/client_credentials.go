@@ -33,7 +33,7 @@ func (h *Handler) RequestAgentToken() (*token.TokenData, error) {
 		return nil, fmt.Errorf("failed to read agent token response: %w", err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("Linear refused the agent login (status %d%s)", resp.StatusCode, refusalReason(body))
+		return nil, fmt.Errorf("agent login refused by Linear (status %d%s)", resp.StatusCode, refusalReason(body))
 	}
 
 	var tokenResp TokenResponse

@@ -3,11 +3,9 @@ package cli
 import (
 	"errors"
 	"fmt"
-	"strconv"
 
 	"github.com/joa23/linear-cli/internal/format"
 	"github.com/joa23/linear-cli/internal/service"
-	paginationutil "github.com/joa23/linear-cli/pkg/linear/pagination"
 	"github.com/spf13/cobra"
 )
 
@@ -42,22 +40,8 @@ func newIssuesCmd() *cobra.Command {
 
 func newIssuesListCmd() *cobra.Command {
 	var (
-		teamID        string
-		project       string
-		state         string
-		priority      string
-		assignee      string
-		delegate      string
-		cycle         string
-		labels        string
-		excludeLabels string
-		sortBy        string
-		createdSince  string
-		createdAfter  string
-		createdBefore string
-		limit         int
-		formatStr     string
-		outputType    string
+		flags                 issueFilterFlags
+		formatStr, outputType string
 	)
 
 	cmd := &cobra.Command{
@@ -110,116 +94,33 @@ TIP: Use --format full for detailed output, --format minimal for concise output.
 			"optional": "all filter/pagination flags",
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			// Use default team if not specified
-			if teamID == "" {
-				teamID = GetDefaultTeam()
-			}
-			if teamID == "" {
-				return errors.New(ErrTeamRequired)
-			}
-
-			// Use default project if not specified
-			if project == "" {
-				project = GetDefaultProject()
-			}
-
-			// Validate limit
-			limit, err := validateAndNormalizeLimit(limit)
+			filters, err := flags.filters()
 			if err != nil {
 				return err
 			}
-
+			if filters.TeamID == "" {
+				return errors.New(ErrTeamRequired)
+			}
+			verbosity, output, err := parseOutputFlags(formatStr, outputType)
+			if err != nil {
+				return err
+			}
 			deps, err := getDeps(cmd)
 			if err != nil {
 				return err
-			}
-
-			// Parse format and output type
-			verbosity, err := format.ParseVerbosity(formatStr)
-			if err != nil {
-				return fmt.Errorf("invalid format: %w", err)
-			}
-
-			output, err := format.ParseOutputType(outputType)
-			if err != nil {
-				return fmt.Errorf("invalid output type: %w", err)
-			}
-
-			// Build search filters
-			filters := &service.SearchFilters{
-				TeamID:    teamID,
-				ProjectID: project,
-				Limit:     limit,
-			}
-
-			// Apply optional filters
-			if state != "" {
-				filters.StateIDs = parseCommaSeparated(state)
-			}
-			if priority != "" {
-				p, err := parsePriority(priority)
-				if err != nil {
-					return err
-				}
-				filters.Priority = &p
-			}
-			if assignee != "" {
-				filters.AssigneeID = assignee
-			}
-			filters.DelegateID = delegate
-			if cycle != "" {
-				filters.CycleID = cycle
-			}
-			if project != "" {
-				filters.ProjectID = project
-			}
-			if labels != "" {
-				filters.LabelIDs = parseCommaSeparated(labels)
-			}
-			if excludeLabels != "" {
-				filters.ExcludeLabelIDs = parseCommaSeparated(excludeLabels)
-			}
-			if sortBy != "" {
-				filters.OrderBy = paginationutil.MapSortField(sortBy)
-			}
-			if createdSince != "" {
-				ts, err := parseCreatedSince(createdSince)
-				if err != nil {
-					return err
-				}
-				filters.CreatedAfter = ts
-			}
-			if createdAfter != "" {
-				filters.CreatedAfter = createdAfter
-			}
-			if createdBefore != "" {
-				filters.CreatedBefore = createdBefore
 			}
 
 			result, err := deps.Issues.SearchWithOutput(filters, verbosity, output)
 			if err != nil {
 				return fmt.Errorf("failed to list issues: %w", err)
 			}
-
 			fmt.Println(result)
 			return nil
 		},
 	}
 
-	cmd.Flags().StringVarP(&teamID, "team", "t", "", TeamFlagDescription)
-	cmd.Flags().StringVarP(&project, "project", "P", "", ProjectFlagDescription)
-	cmd.Flags().StringVar(&state, "state", "", "Filter by workflow state (comma-separated, e.g., 'Backlog,Todo,In Progress')")
-	cmd.Flags().StringVar(&priority, "priority", "", "Filter by priority: 0-4 or none/urgent/high/normal/low")
-	cmd.Flags().StringVarP(&assignee, "assignee", "a", "", AssigneeFlagDescription)
-	cmd.Flags().StringVar(&delegate, "delegate", "", DelegateFlagDescription)
-	cmd.Flags().StringVarP(&cycle, "cycle", "c", "", "Filter by cycle (number, 'current', or 'next')")
-	cmd.Flags().StringVarP(&labels, "labels", "l", "", "Filter by labels (comma-separated)")
-	cmd.Flags().StringVarP(&excludeLabels, "exclude-labels", "L", "", "Exclude issues with these labels (comma-separated)")
-	cmd.Flags().StringVarP(&sortBy, "sort", "s", "", "Sort by: created, updated")
-	cmd.Flags().StringVar(&createdSince, "created-since", "", "Filter to issues created in the last duration (e.g. 24h, 7d, 2w)")
-	cmd.Flags().StringVar(&createdAfter, "created-after", "", "Filter to issues created at/after ISO-8601 timestamp")
-	cmd.Flags().StringVar(&createdBefore, "created-before", "", "Filter to issues created at/before ISO-8601 timestamp")
-	cmd.Flags().IntVarP(&limit, "limit", "n", 10, "Number of items (max 250)")
+	flags.register(cmd)
+	cmd.Flags().StringVarP(&flags.sortBy, "sort", "s", "", "Sort by: created, updated")
 	cmd.Flags().StringVarP(&formatStr, "format", "f", "compact", "Verbosity level: minimal|compact|detailed|full")
 	cmd.Flags().StringVarP(&outputType, "output", "o", "text", "Output format: text|json")
 
@@ -289,22 +190,8 @@ Images in the description (uploads.linear.app/...) require auth — use:
 
 func newIssuesCreateCmd() *cobra.Command {
 	var (
-		team        string
-		description string
-		state       string
-		priority    string
-		estimate    float64
-		labels      string
-		cycle       string
-		project     string
-		assignee    string
-		delegate    string
-		dueDate     string
-		parent      string
-		dependsOn   string
-		blockedBy   string
-		attachFiles []string
-		outputType  string
+		flags      issueCreateFlags
+		outputType string
 	)
 
 	cmd := &cobra.Command{
@@ -367,141 +254,36 @@ TIP: Run 'linear init' first to set default team.`,
 		},
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			title := args[0]
 			deps, err := getDeps(cmd)
 			if err != nil {
 				return err
 			}
-
-			// Get team from flag or config
-			if team == "" {
-				team = GetDefaultTeam()
-			}
-			if team == "" {
-				return errors.New(ErrTeamRequired)
-			}
-
-			// Get description from flag or stdin
-			desc, err := getDescriptionFromFlagOrStdin(description)
-			if err != nil {
-				return fmt.Errorf("failed to read description: %w", err)
-			}
-
-			// Upload attachments and append to description
-			if len(attachFiles) > 0 {
-				desc, err = uploadAndAppendAttachments(deps.Client, desc, attachFiles)
-				if err != nil {
-					return err
-				}
-			}
-
-			// Build create input
-			input := &service.CreateIssueInput{
-				Title:       title,
-				TeamID:      team,
-				Description: desc,
-			}
-
-			// Set optional fields
-			if state != "" {
-				input.StateID = state
-			}
-			if priority != "" {
-				p, err := parsePriority(priority)
-				if err != nil {
-					return err
-				}
-				input.Priority = &p
-			}
-			if estimate > 0 {
-				input.Estimate = &estimate
-			}
-			if labels != "" {
-				input.LabelIDs = parseCommaSeparated(labels)
-			}
-			if cycle != "" {
-				input.CycleID = cycle
-			}
-			if project == "" {
-				project = GetDefaultProject()
-			}
-			if project != "" {
-				input.ProjectID = project
-			}
-			if assignee != "" {
-				input.AssigneeID = assignee
-			}
-			input.DelegateID = delegate
-			if dueDate != "" {
-				input.DueDate = dueDate
-			}
-			if parent != "" {
-				input.ParentID = parent
-			}
-			if dependsOn != "" {
-				input.DependsOn = parseCommaSeparated(dependsOn)
-			}
-			if blockedBy != "" {
-				input.BlockedBy = parseCommaSeparated(blockedBy)
-			}
-
 			outType, err := format.ParseOutputType(outputType)
 			if err != nil {
 				return fmt.Errorf("invalid output type: %w", err)
+			}
+			input, err := flags.input(args[0], deps.Client)
+			if err != nil {
+				return err
 			}
 
 			output, err := deps.Issues.Create(input, outType)
 			if err != nil {
 				return fmt.Errorf("failed to create issue: %w", err)
 			}
-
 			fmt.Println(output)
 			return nil
 		},
 	}
 
-	// Add flags (with short versions for common flags)
-	cmd.Flags().StringVarP(&team, "team", "t", "", TeamFlagDescription)
-	cmd.Flags().StringVarP(&description, "description", "d", "", "Issue description (or pipe to stdin)")
-	cmd.Flags().StringVarP(&state, "state", "s", "", "Workflow state name (e.g., 'In Progress', 'Backlog')")
-	cmd.Flags().StringVarP(&priority, "priority", "p", "", "Priority: 0-4 or none/urgent/high/normal/low")
-	cmd.Flags().Float64VarP(&estimate, "estimate", "e", 0, "Story points estimate")
-	cmd.Flags().StringVarP(&labels, "labels", "l", "", "Comma-separated label names/IDs")
-	cmd.Flags().StringVarP(&cycle, "cycle", "c", "", "Cycle number or name (e.g., 'current', 'next')")
-	cmd.Flags().StringVarP(&project, "project", "P", "", ProjectFlagDescription)
-	cmd.Flags().StringVarP(&assignee, "assignee", "a", "", AssigneeFlagDescription)
-	cmd.Flags().StringVar(&delegate, "delegate", "", DelegateFlagDescription)
-	cmd.Flags().StringVar(&dueDate, "due", "", "Due date YYYY-MM-DD")
-	cmd.Flags().StringVar(&parent, "parent", "", "Parent issue ID (for sub-issues)")
-	cmd.Flags().StringVar(&dependsOn, "depends-on", "", "Comma-separated issue IDs this depends on")
-	cmd.Flags().StringVar(&blockedBy, "blocked-by", "", "Comma-separated issue IDs blocking this")
-	cmd.Flags().StringArrayVar(&attachFiles, "attach", nil, "Embed file as inline image in body (repeatable); for sidebar cards use: attachments create")
+	flags.register(cmd)
 	cmd.Flags().StringVarP(&outputType, "output", "o", "text", "Output format: text|json (json returns the full created issue)")
 
 	return cmd
 }
 
 func newIssuesUpdateCmd() *cobra.Command {
-	var (
-		team         string
-		title        string
-		description  string
-		state        string
-		priority     string
-		estimate     string
-		labels       string
-		addLabels    string
-		removeLabels string
-		cycle        string
-		project      string
-		assignee     string
-		delegate     string
-		dueDate      string
-		parent       string
-		dependsOn    string
-		blockedBy    string
-		attachFiles  []string
-	)
+	var flags issueUpdateFlags
 
 	cmd := &cobra.Command{
 		Use:   "update <issue-id>",
@@ -543,138 +325,25 @@ LABEL MODES:
   cat updated-spec.md | linear issues update CEN-123 -d -`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			issueID := args[0]
 			deps, err := getDeps(cmd)
 			if err != nil {
 				return err
 			}
-
-			// Check if any updates provided (description="-" means stdin)
-			hasFlags := title != "" || description != "" || state != "" ||
-				priority != "" || estimate != "" || labels != "" ||
-				addLabels != "" || removeLabels != "" ||
-				cycle != "" || project != "" || assignee != "" || delegate != "" ||
-				dueDate != "" || parent != "" || dependsOn != "" || blockedBy != "" ||
-				team != "" || len(attachFiles) > 0
-
-			if !hasFlags {
-				return fmt.Errorf("no updates specified. Use flags like --state, --priority, etc")
-			}
-
-			// Validate mutual exclusivity: --labels cannot be used with --add-labels or --remove-labels
-			if labels != "" && (addLabels != "" || removeLabels != "") {
-				return fmt.Errorf("--labels cannot be combined with --add-labels or --remove-labels. Use --labels to replace all labels, or --add-labels/--remove-labels for incremental changes")
-			}
-
-			// Get description from flag or stdin
-			desc, err := getDescriptionFromFlagOrStdin(description)
+			input, err := flags.input(deps.Client)
 			if err != nil {
-				return fmt.Errorf("failed to read description: %w", err)
+				return err
 			}
 
-			// Upload attachments and append to description
-			if len(attachFiles) > 0 {
-				desc, err = uploadAndAppendAttachments(deps.Client, desc, attachFiles)
-				if err != nil {
-					return err
-				}
-			}
-
-			// Build update input
-			input := &service.UpdateIssueInput{}
-
-			if title != "" {
-				input.Title = &title
-			}
-			if desc != "" {
-				input.Description = &desc
-			}
-			if state != "" {
-				input.StateID = &state
-			}
-			if priority != "" {
-				p, err := parsePriority(priority)
-				if err != nil {
-					return err
-				}
-				input.Priority = &p
-			}
-			if estimate != "" {
-				e, err := strconv.ParseFloat(estimate, 64)
-				if err != nil {
-					return fmt.Errorf("invalid estimate: %w", err)
-				}
-				input.Estimate = &e
-			}
-			if labels != "" {
-				input.LabelIDs = parseCommaSeparated(labels)
-			}
-			if addLabels != "" {
-				input.AddLabelIDs = parseCommaSeparated(addLabels)
-			}
-			if removeLabels != "" {
-				input.RemoveLabelIDs = parseCommaSeparated(removeLabels)
-			}
-			if cycle != "" {
-				input.CycleID = &cycle
-			}
-			if project == "" {
-				project = GetDefaultProject()
-			}
-			if project != "" {
-				input.ProjectID = &project
-			}
-			if assignee != "" {
-				input.AssigneeID = &assignee
-			}
-			if delegate != "" {
-				input.DelegateID = &delegate
-			}
-			if dueDate != "" {
-				input.DueDate = &dueDate
-			}
-			if parent != "" {
-				input.ParentID = &parent
-			}
-			if dependsOn != "" {
-				input.DependsOn = parseCommaSeparated(dependsOn)
-			}
-			if blockedBy != "" {
-				input.BlockedBy = parseCommaSeparated(blockedBy)
-			}
-			if team != "" {
-				input.TeamID = &team
-			}
-
-			output, err := deps.Issues.Update(issueID, input)
+			output, err := deps.Issues.Update(args[0], input)
 			if err != nil {
 				return fmt.Errorf("failed to update issue: %w", err)
 			}
-
 			fmt.Println(output)
 			return nil
 		},
 	}
 
-	// Add flags (with short versions for common flags)
-	cmd.Flags().StringVarP(&title, "title", "T", "", "Update issue title")
-	cmd.Flags().StringVarP(&description, "description", "d", "", "Update description (or pipe to stdin)")
-	cmd.Flags().StringVarP(&state, "state", "s", "", "Update workflow state name (e.g., 'In Progress', 'Backlog')")
-	cmd.Flags().StringVarP(&priority, "priority", "p", "", "Priority: 0-4 or none/urgent/high/normal/low")
-	cmd.Flags().StringVarP(&estimate, "estimate", "e", "", "Update story points estimate")
-	cmd.Flags().StringVarP(&labels, "labels", "l", "", "Replace ALL labels (comma-separated); removes existing labels")
-	cmd.Flags().StringVar(&addLabels, "add-labels", "", "Add labels without removing existing ones (comma-separated)")
-	cmd.Flags().StringVar(&removeLabels, "remove-labels", "", "Remove specific labels without affecting others (comma-separated)")
-	cmd.Flags().StringVarP(&cycle, "cycle", "c", "", "Update cycle number or name")
-	cmd.Flags().StringVarP(&project, "project", "P", "", ProjectFlagDescription)
-	cmd.Flags().StringVarP(&assignee, "assignee", "a", "", AssigneeFlagDescription)
-	cmd.Flags().StringVar(&delegate, "delegate", "", DelegateFlagDescription)
-	cmd.Flags().StringVar(&dueDate, "due", "", "Update due date YYYY-MM-DD")
-	cmd.Flags().StringVar(&parent, "parent", "", "Update parent issue")
-	cmd.Flags().StringVar(&dependsOn, "depends-on", "", "Update dependencies (comma-separated issue IDs)")
-	cmd.Flags().StringVar(&blockedBy, "blocked-by", "", "Update blocked-by (comma-separated issue IDs)")
-	cmd.Flags().StringArrayVar(&attachFiles, "attach", nil, "Embed file as inline image in body (repeatable); for sidebar cards use: attachments create")
-	cmd.Flags().StringVarP(&team, "team", "t", "", "Move the issue to this team (ID or key)")
+	flags.register(cmd)
 
 	return cmd
 }

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/joa23/linear-cli/internal/format"
 	"github.com/joa23/linear-cli/pkg/linear"
 	"github.com/spf13/cobra"
 )
@@ -89,6 +90,19 @@ func uploadAndAppendAttachments(client *linear.Client, body string, filePaths []
 		body += fmt.Sprintf("![%s](%s)", filepath.Base(filePath), assetURL)
 	}
 	return body, nil
+}
+
+// parseOutputFlags checks the --format and --output flags
+func parseOutputFlags(formatStr, outputType string) (format.Verbosity, format.OutputType, error) {
+	verbosity, err := format.ParseVerbosity(formatStr)
+	if err != nil {
+		return format.VerbosityCompact, format.OutputText, fmt.Errorf("invalid format: %w", err)
+	}
+	output, err := format.ParseOutputType(outputType)
+	if err != nil {
+		return format.VerbosityCompact, format.OutputText, fmt.Errorf("invalid output type: %w", err)
+	}
+	return verbosity, output, nil
 }
 
 // validateAndNormalizeLimit validates and normalizes a limit parameter

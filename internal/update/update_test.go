@@ -45,7 +45,9 @@ func TestNotice(t *testing.T) {
 			checker := &Checker{Current: tt.current, URL: server.URL, Disabled: tt.disabled,
 				StatePath: filepath.Join(t.TempDir(), "linear", "update-check.json"), Now: func() time.Time { return now }}
 			if tt.lastCheck != 0 {
-				checker.saveCheck(now.Add(-tt.lastCheck))
+				if err := checker.saveCheck(now.Add(-tt.lastCheck)); err != nil {
+					t.Fatal(err)
+				}
 			}
 
 			notice := checker.Notice()

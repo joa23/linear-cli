@@ -3,73 +3,40 @@ package cli
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/joa23/linear-cli/internal/format"
 	"github.com/joa23/linear-cli/internal/service"
 	"github.com/spf13/cobra"
 )
 
-// IssueSearchOptions holds all parameters for issue search
-type IssueSearchOptions struct {
-	TextQuery     string
-	Team          string
-	Project       string
-	State         string
-	Priority      *int // nil means any priority; 0 means no priority
-	Assignee      string
-	Delegate      string
-	Cycle         string
-	Labels        string
-	ExcludeLabels string
-	BlockedBy     string
-	Blocks        string
-	HasBlockers   bool
-	HasDeps       bool
-	HasCircular   bool
-	DepthMax      int
-	// Date filters. CreatedSince is a relative duration (24h, 7d, 2w);
-	// CreatedAfter/CreatedBefore are RFC3339 timestamps.
-	CreatedSince  string
-	CreatedAfter  string
-	CreatedBefore string
-	Limit         int
-	Format        string
-	Output        string
+// dependencyFlags select issues by how they block each other
+type dependencyFlags struct {
+	blockedBy, blocks                 string
+	hasBlockers, hasDeps, hasCircular bool
+	maxDepth                          int
+}
+
+func (f *dependencyFlags) register(cmd *cobra.Command) {
+	flags := cmd.Flags()
+	flags.StringVar(&f.blockedBy, "blocked-by", "", "Issues blocked by this issue ID")
+	flags.StringVar(&f.blocks, "blocks", "", "Issues that block this issue ID")
+	flags.BoolVar(&f.hasBlockers, "has-blockers", false, "Issues with any blockers")
+	flags.BoolVar(&f.hasDeps, "has-dependencies", false, "Issues with dependencies")
+	flags.BoolVar(&f.hasCircular, "has-circular-deps", false, "Issues in circular deps")
+	flags.IntVar(&f.maxDepth, "max-depth", 0, "Max dependency chain depth")
+}
+
+func (f *dependencyFlags) used() bool {
+	return f.blockedBy != "" || f.blocks != "" || f.hasBlockers || f.hasDeps || f.hasCircular || f.maxDepth > 0
 }
 
 func newSearchCmd() *cobra.Command {
 	var (
-		entityType string
-		textQuery  string
-
-		// Standard issue filters
-		team          string
-		project       string
-		state         string
-		priority      int
-		assignee      string
-		delegate      string
-		cycle         string
-		labels        string
-		excludeLabels string
-
-		// Dependency filters (NEW)
-		blockedBy   string
-		blocks      string
-		hasBlockers bool
-		hasDeps     bool
-		hasCircular bool
-		depthMax    int
-
-		// Date filters
-		createdSince  string
-		createdAfter  string
-		createdBefore string
-
-		// Output
-		limit      int
-		formatStr  string
-		outputType string
+		entityType            string
+		issueFlags            issueFilterFlags
+		depFlags              dependencyFlags
+		formatStr, outputType string
 	)
 
 	cmd := &cobra.Command{
@@ -151,52 +118,21 @@ TIP: Use --format full for detailed output with descriptions.`,
 				return err
 			}
 
-			// Parse text query
+			var textQuery string
 			if len(args) > 0 {
 				textQuery = args[0]
 			}
+			team := firstNonEmpty(issueFlags.team, GetDefaultTeam())
+			limit := issueFlags.limit
 
-			// Use default team if not specified
-			if team == "" {
-				team = GetDefaultTeam()
-			}
-
-			if project == "" {
-				project = GetDefaultProject()
-			}
-
-			var priorityFilter *int
-			if cmd.Flags().Changed("priority") { // 0 is a valid priority
-				priorityFilter = &priority
-			}
-
-			// Route to appropriate search handler
 			switch entityType {
 			case "issues", "":
-				return searchIssues(deps, IssueSearchOptions{
-					TextQuery:     textQuery,
-					Team:          team,
-					Project:       project,
-					State:         state,
-					Priority:      priorityFilter,
-					Assignee:      assignee,
-					Delegate:      delegate,
-					Cycle:         cycle,
-					Labels:        labels,
-					ExcludeLabels: excludeLabels,
-					BlockedBy:     blockedBy,
-					Blocks:        blocks,
-					HasBlockers:   hasBlockers,
-					HasDeps:       hasDeps,
-					HasCircular:   hasCircular,
-					DepthMax:      depthMax,
-					CreatedSince:  createdSince,
-					CreatedAfter:  createdAfter,
-					CreatedBefore: createdBefore,
-					Limit:         limit,
-					Format:        formatStr,
-					Output:        outputType,
-				})
+				filters, err := issueFlags.filters()
+				if err != nil {
+					return err
+				}
+				filters.SearchTerm = textQuery
+				return searchIssues(deps, filters, depFlags, formatStr, outputType)
 			case "cycles":
 				return searchCycles(deps, textQuery, team, limit, formatStr, outputType)
 			case "projects":
@@ -211,35 +147,9 @@ TIP: Use --format full for detailed output with descriptions.`,
 		},
 	}
 
-	// Entity selection
 	cmd.Flags().StringVar(&entityType, "type", "issues", "Entity type: issues|cycles|projects|users|all")
-
-	// Standard issue filters
-	cmd.Flags().StringVarP(&team, "team", "t", "", TeamFlagDescription)
-	cmd.Flags().StringVarP(&project, "project", "P", "", ProjectFlagDescription)
-	cmd.Flags().StringVar(&state, "state", "", "Filter by state (comma-separated)")
-	cmd.Flags().IntVar(&priority, "priority", 0, "Filter by priority (0=none, 1=urgent, 2=high, 3=normal, 4=low)")
-	cmd.Flags().StringVarP(&assignee, "assignee", "a", "", AssigneeFlagDescription)
-	cmd.Flags().StringVar(&delegate, "delegate", "", DelegateFlagDescription)
-	cmd.Flags().StringVarP(&cycle, "cycle", "c", "", "Filter by cycle")
-	cmd.Flags().StringVarP(&labels, "labels", "l", "", "Filter by labels (comma-separated)")
-	cmd.Flags().StringVarP(&excludeLabels, "exclude-labels", "L", "", "Exclude issues with these labels (comma-separated)")
-
-	// Dependency filters (NEW)
-	cmd.Flags().StringVar(&blockedBy, "blocked-by", "", "Issues blocked by this issue ID")
-	cmd.Flags().StringVar(&blocks, "blocks", "", "Issues that block this issue ID")
-	cmd.Flags().BoolVar(&hasBlockers, "has-blockers", false, "Issues with any blockers")
-	cmd.Flags().BoolVar(&hasDeps, "has-dependencies", false, "Issues with dependencies")
-	cmd.Flags().BoolVar(&hasCircular, "has-circular-deps", false, "Issues in circular deps")
-	cmd.Flags().IntVar(&depthMax, "max-depth", 0, "Max dependency chain depth")
-
-	// Date filters
-	cmd.Flags().StringVar(&createdSince, "created-since", "", "Filter to issues created in the last duration (e.g. 24h, 7d, 2w)")
-	cmd.Flags().StringVar(&createdAfter, "created-after", "", "Filter to issues created at/after ISO-8601 timestamp")
-	cmd.Flags().StringVar(&createdBefore, "created-before", "", "Filter to issues created at/before ISO-8601 timestamp")
-
-	// Output
-	cmd.Flags().IntVarP(&limit, "limit", "n", 10, "Number of results")
+	issueFlags.register(cmd)
+	depFlags.register(cmd)
 	cmd.Flags().StringVarP(&formatStr, "format", "f", "compact", "Verbosity: minimal|compact|detailed|full")
 	cmd.Flags().StringVarP(&outputType, "output", "o", "text", "Output: text|json")
 
@@ -247,84 +157,26 @@ TIP: Use --format full for detailed output with descriptions.`,
 }
 
 // searchIssues searches issues with optional dependency filtering
-func searchIssues(deps *Dependencies, opts IssueSearchOptions) error {
-	// Validate limit
-	var err error
-	opts.Limit, err = validateAndNormalizeLimit(opts.Limit)
+func searchIssues(deps *Dependencies, filters *service.SearchFilters, depFlags dependencyFlags, formatStr, outputType string) error {
+	verbosity, outType, err := parseOutputFlags(formatStr, outputType)
 	if err != nil {
 		return err
 	}
 
-	// Parse format flags
-	verbosity, err := format.ParseVerbosity(opts.Format)
-	if err != nil {
-		return err
-	}
-	outputType, err := format.ParseOutputType(opts.Output)
-	if err != nil {
-		return err
-	}
-
-	// Build search filters (using existing IssueService for consistency)
-	filters := &service.SearchFilters{
-		TeamID:     opts.Team,
-		ProjectID:  opts.Project,
-		StateIDs:   nil,
-		Priority:   opts.Priority,
-		AssigneeID: opts.Assignee,
-		DelegateID: opts.Delegate,
-		CycleID:    opts.Cycle,
-		LabelIDs:   nil,
-		SearchTerm: opts.TextQuery,
-		Limit:      opts.Limit,
-	}
-
-	// Apply optional filters
-	if opts.State != "" {
-		filters.StateIDs = parseCommaSeparated(opts.State)
-	}
-	if opts.Labels != "" {
-		filters.LabelIDs = parseCommaSeparated(opts.Labels)
-	}
-	if opts.ExcludeLabels != "" {
-		filters.ExcludeLabelIDs = parseCommaSeparated(opts.ExcludeLabels)
-	}
-
-	// Date filters
-	if opts.CreatedSince != "" {
-		ts, err := parseCreatedSince(opts.CreatedSince)
-		if err != nil {
-			return err
-		}
-		filters.CreatedAfter = ts
-	}
-	if opts.CreatedAfter != "" {
-		filters.CreatedAfter = opts.CreatedAfter
-	}
-	if opts.CreatedBefore != "" {
-		filters.CreatedBefore = opts.CreatedBefore
-	}
-
-	// For dependency filters, use the Search service
-	if opts.BlockedBy != "" || opts.Blocks != "" || opts.HasBlockers || opts.HasDeps || opts.HasCircular || opts.DepthMax > 0 {
-		output, err := deps.Search.Search(&service.SearchOptions{
+	var output string
+	if depFlags.used() {
+		output, err = deps.Search.Search(&service.SearchOptions{
 			SearchFilters: *filters,
-			BlockedBy:     opts.BlockedBy,
-			Blocks:        opts.Blocks,
-			HasBlockers:   opts.HasBlockers,
-			HasDeps:       opts.HasDeps,
-			HasCircular:   opts.HasCircular,
-			MaxDepth:      opts.DepthMax,
-		}, verbosity, outputType)
-		if err != nil {
-			return fmt.Errorf("failed to search issues: %w", err)
-		}
-		fmt.Println(output)
-		return nil
+			BlockedBy:     depFlags.blockedBy,
+			Blocks:        depFlags.blocks,
+			HasBlockers:   depFlags.hasBlockers,
+			HasDeps:       depFlags.hasDeps,
+			HasCircular:   depFlags.hasCircular,
+			MaxDepth:      depFlags.maxDepth,
+		}, verbosity, outType)
+	} else {
+		output, err = deps.Issues.SearchWithOutput(filters, verbosity, outType)
 	}
-
-	// Use IssueService with new renderer for standard searches
-	output, err := deps.Issues.SearchWithOutput(filters, verbosity, outputType)
 	if err != nil {
 		return fmt.Errorf("failed to search issues: %w", err)
 	}
@@ -426,6 +278,16 @@ func searchUsers(deps *Dependencies, textQuery, team string, limit int, formatSt
 	return nil
 }
 
+// searchAllIssues is the issue part of a search across all entity types
+func searchAllIssues(deps *Dependencies, textQuery, team string, limit int, formatStr, outputType string) error {
+	limit, err := validateAndNormalizeLimit(limit)
+	if err != nil {
+		return err
+	}
+	filters := &service.SearchFilters{SearchTerm: textQuery, TeamID: team, Limit: limit}
+	return searchIssues(deps, filters, dependencyFlags{}, formatStr, outputType)
+}
+
 // searchAll searches across all entity types
 func searchAll(deps *Dependencies, textQuery, team string, limit int, formatStr, outputType string) error {
 	// Search each entity type and combine results
@@ -437,13 +299,7 @@ func searchAll(deps *Dependencies, textQuery, team string, limit int, formatStr,
 	// Search issues
 	fmt.Println("\nISSUES")
 	fmt.Println(generateSeparator("─", 50))
-	if err := searchIssues(deps, IssueSearchOptions{
-		TextQuery: textQuery,
-		Team:      team,
-		Limit:     limit,
-		Format:    formatStr,
-		Output:    outputType,
-	}); err != nil {
+	if err := searchAllIssues(deps, textQuery, team, limit, formatStr, outputType); err != nil {
 		errs = append(errs, fmt.Errorf("issues: %w", err))
 		_, _ = fmt.Fprintf(os.Stderr, "Warning: failed to search issues: %v\n", err)
 	}
@@ -487,9 +343,5 @@ func searchAll(deps *Dependencies, textQuery, team string, limit int, formatStr,
 
 // Helper function to generate separator lines
 func generateSeparator(char string, length int) string {
-	result := ""
-	for i := 0; i < length; i++ {
-		result += char
-	}
-	return result
+	return strings.Repeat(char, length)
 }
