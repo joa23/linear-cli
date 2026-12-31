@@ -40,6 +40,11 @@ linear i comment CEN-123 -b "Done: ..." --agent builder  # Shows as builder in L
 ```
 If the CLI says the agent is unknown, stop and tell the user. Do not use another login.
 
+**If the user has several Linear workspaces**, select one with `--workspace <name>`, unless `LINEAR_WORKSPACE` is already set. `none` is the default login. An agent has its own workspace, so use `--agent` or `--workspace`, not both:
+```bash
+linear i list --team HOME --workspace personal
+```
+
 ## Assign and Delegate
 
 - **Assignee** = the person who owns the issue. **Delegate** = the agent who works on it.
@@ -62,7 +67,8 @@ linear init                              # Set default team (.linear.yaml)
 linear onboard                           # Show teams, states, quick reference
 linear auth login                         # Log in (sets user/agent mode); also: logout, status
 linear auth login --agent <name>         # Store a login for an agent
-linear auth list                         # List stored agents
+linear auth login --workspace <name>     # Store a login for another workspace
+linear auth list                         # List stored agents and workspaces
 
 # Issues (alias: i)
 linear i list [flags]                    # List issues
@@ -345,7 +351,7 @@ linear search --state Backlog --team CEN --format compact
 linear deps --team CEN
 
 # 4. Assign to cycle
-linear i update CEN-456 --cycle 66 --assignee alice@co.com
+linear i update CEN-456 --cycle 66 --assignee alice@example.com
 ```
 
 ### Dependency Discovery (Before Creating Issues)
@@ -376,7 +382,7 @@ linear search --blocks <critical-feature-id>
 
 ```bash
 # Find work for specific person
-linear i list --assignee alice@company.com --format compact
+linear i list --assignee alice@example.com --format compact
 
 # High-priority work in active cycle
 linear i list --priority 1 --cycle current --team CEN

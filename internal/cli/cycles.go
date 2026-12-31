@@ -191,7 +191,7 @@ USE THIS BEFORE PLANNING: Always run analyze before planning cycles to understan
   linear cycles analyze
 
   # Complete - with all parameters
-  linear cycles analyze --team CEN --count 15 --assignee stefan@centrum-ai.com
+  linear cycles analyze --team CEN --count 15 --assignee anna@example.com
 
   # Common pattern - analyze for planning
   linear cycles analyze --team CEN --count 10

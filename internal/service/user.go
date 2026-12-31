@@ -99,7 +99,7 @@ func (s *UserService) Search(filters *UserFilters, verbosity format.Verbosity, o
 // ResolveByName resolves a user by name and returns their ID
 // Supports:
 // - "me" - returns current authenticated user
-// - Email addresses: "john@company.com"
+// - Email addresses: "john@example.com"
 // - Display names: "John Doe"
 // - Partial names: "John" (errors if ambiguous with suggestions)
 //

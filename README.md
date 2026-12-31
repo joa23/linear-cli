@@ -225,8 +225,8 @@ Each agent has its own login, so its comments and changes show under its own nam
 
 **Once per agent:**
 
-1. In Linear, create an app with the agent's name (Settings → API → OAuth Applications → New).
-2. Turn on client credentials tokens for the app. A workspace admin may have to approve it.
+1. In Linear, create an app (Settings → API → OAuth Applications → New). Fill in only the application name, which is the agent's name, and the developer name. The callback URL can stay empty.
+2. Turn on "Client credentials" in the same form. Leave "Public" and "Webhooks" off. A workspace admin may have to approve the app.
 3. The agent sees public teams. Give it access to private teams in Linear if it needs them.
 4. Store the login. This needs no browser:
    ```bash
@@ -528,7 +528,7 @@ An issue has two roles, as in Linear:
 - **Delegate** - an agent, who does the work
 
 ```bash
-linear issues assign ENG-123 anna@company.com   # Set the owner ('none' removes the owner)
+linear issues assign ENG-123 anna@example.com   # Set the owner ('none' removes the owner)
 linear issues delegate ENG-123 builder          # Set the agent ('none' removes the agent)
 
 linear issues list --assignee me                # Issues you own

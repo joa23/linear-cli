@@ -111,8 +111,8 @@ test_cmd "$BINARY users me --output json"
 
 section "10. Test Projects - Text vs JSON"
 
-test_cmd "$BINARY projects list --limit 3"
-test_cmd "$BINARY projects list --output json --limit 3"
+test_cmd "$BINARY projects list --team $TEAM --limit 3"
+test_cmd "$BINARY projects list --team $TEAM --output json --limit 3"
 
 section "10b. Test Documents - CRUD (Text vs JSON)"
 

@@ -58,7 +58,7 @@ func NewResolver(client *Client) *Resolver {
 // Supports:
 // - "me" - resolves to the authenticated user
 // - UUIDs - looked up, to learn whether the user is an agent
-// - Email addresses: "john@company.com"
+// - Email addresses: "john@example.com"
 // - Display names: "John Doe"
 // - First names: "John" (errors if ambiguous)
 //

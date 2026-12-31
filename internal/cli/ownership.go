@@ -15,7 +15,7 @@ func newIssuesAssignCmd() *cobra.Command {
 
 The agent who works on the issue does not change. To set the agent, use
 'linear issues delegate'.`,
-		Example: `  linear issues assign CEN-123 anna@company.com
+		Example: `  linear issues assign CEN-123 anna@example.com
   linear issues assign CEN-123 me
   linear issues assign CEN-123 none`,
 	}, func(name string) (assignee, delegate *string) { return &name, nil })

@@ -74,7 +74,7 @@ TIP: Use --format full for detailed output, --format minimal for concise output.
     --project "My Project" \
     --state "In Progress" \
     --priority 1 \
-    --assignee johannes.zillmann@centrum-ai.com \
+    --assignee anna@example.com \
     --cycle 65 \
     --project "My Project" \
     --labels "customer,bug" \
@@ -184,7 +184,7 @@ TIP: Run 'linear init' first to set default team.`,
     --parent CEN-100 \
     --state "In Progress" \
     --priority 1 \
-    --assignee stefan@centrum-ai.com \
+    --assignee anna@example.com \
     --estimate 5 \
     --cycle 65 \
     --labels "backend,security" \

@@ -122,7 +122,7 @@ func runOnboard() error {
 	fmt.Println("    --due 2026-02-01")
 	fmt.Println()
 	fmt.Println("Update issue:")
-	fmt.Println("  linear i update CEN-123 -s Done -a \"alice@company.com\"")
+	fmt.Println("  linear i update CEN-123 -s Done -a \"alice@example.com\"")
 	fmt.Println()
 	return nil
 }
