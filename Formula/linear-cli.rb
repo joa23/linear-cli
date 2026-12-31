@@ -4,28 +4,28 @@
 class LinearCli < Formula
   desc "Token-efficient CLI for Linear"
   homepage "https://github.com/joa23/linear-cli"
-  version "1.12.0"
+  version "1.12.1"
   license "MIT"
 
   on_macos do
     on_arm do
       url "https://github.com/joa23/linear-cli/releases/download/v#{version}/linear-cli_Darwin_arm64.tar.gz"
-      sha256 "4162e8f0eeeff11240a7e9b05bbd37cd9d976e53512c0cf319bacf9b1688eb5f"
+      sha256 "9b868c623fcaa39bc4ec4be2d31fbf8840631e3ca5ec55f6b0d1d91a62b3b740"
     end
     on_intel do
       url "https://github.com/joa23/linear-cli/releases/download/v#{version}/linear-cli_Darwin_x86_64.tar.gz"
-      sha256 "630503c5b654d11d0b2e24e194484ab11a04881bc817f972f608909853172c1e"
+      sha256 "12ea56d09fdd9567c435ac0b8ece529b6331bc7a27a51eeda7cb50139606c815"
     end
   end
 
   on_linux do
     on_arm do
       url "https://github.com/joa23/linear-cli/releases/download/v#{version}/linear-cli_Linux_arm64.tar.gz"
-      sha256 "89f797f8c89ee55a99686a0e329ec2949e9a020052771eecc6d2a4a737006b83"
+      sha256 "49bd3f60976bea71ebd369682d3933d906082d51d6ef6468912801004d70acef"
     end
     on_intel do
       url "https://github.com/joa23/linear-cli/releases/download/v#{version}/linear-cli_Linux_x86_64.tar.gz"
-      sha256 "ea41de01dd887b66df14dd90c3a5afef748eec34000c5abcccb9a0da2473c526"
+      sha256 "f83d24804a6ce7390a7682ef24b2818b65f78851e2326636918039fb4caeb3d1"
     end
   end
 
