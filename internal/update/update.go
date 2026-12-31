@@ -5,9 +5,9 @@ package update
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/joa23/linear-cli/internal/configdir"
 	"net/http"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"time"
@@ -33,12 +33,11 @@ type Checker struct {
 // NewChecker creates a checker for the installed version. The check is off in
 // CI and when LINEAR_NO_UPDATE_CHECK is set.
 func NewChecker(current string) *Checker {
-	home, err := os.UserHomeDir()
 	return &Checker{
 		Current:   current,
 		URL:       latestReleaseURL,
-		StatePath: filepath.Join(home, ".config", "linear", "update-check.json"),
-		Disabled:  err != nil || os.Getenv("CI") != "" || os.Getenv("LINEAR_NO_UPDATE_CHECK") != "",
+		StatePath: configdir.Path("update-check.json"),
+		Disabled:  os.Getenv("CI") != "" || os.Getenv("LINEAR_NO_UPDATE_CHECK") != "",
 		Now:       time.Now,
 	}
 }

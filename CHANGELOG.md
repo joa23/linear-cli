@@ -24,12 +24,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `--project none`, `--cycle none`, `--parent none` and `--due none` clear a field on `issues update`. On `issues create`, `--project none` ignores the folder's default project. (#64)
 - `projects list --status` finds projects by status name or type. Project output shows the status name, such as "Paused"; JSON has it in `status`, and `state` is still the type. (#62, thanks @FelixLisczyk)
 - `--content` on `projects create` and `projects update` writes the project's document, which has no length limit. (#69, thanks @torarnv)
+- Project milestones: `milestones list|get|create|update|delete`, and `--milestone` on `issues list`, `issues create`, `issues update` and `search`. (#57, thanks @martin-piliar)
+- Several Linear workspaces: `linear auth login --workspace work`, then `--workspace work`, `LINEAR_WORKSPACE=work` or `workspace: work` in `.linear.yaml`. `auth list` shows them. (#2, #43, thanks @jzillmann)
+- The settings folder follows `XDG_CONFIG_HOME`. An earlier login in `~/.config/linear` still works. (#43)
+- Project links: `projects link`, `projects links`, `projects unlink`. (#65, asked by @torarnv)
+- Project comments and status updates: `projects comment`, `projects comment --update --health at-risk`, `projects comments`, `projects updates`. (#66, asked by @torarnv)
+- `issues update --labels none` removes all labels, and label lists show the group of a label. (#63, thanks @FelixLisczyk)
 - `issues comments --output json`, with the parent of each reply. (#76, thanks @FelixLisczyk)
 - `users list --limit`. The list stopped at 50 without a word.
 
 ### Fixed
 
 - `projects update --state started` could set a project to "Paused", because Linear has several statuses of the type "started". `--state` now takes a status name. A type still works if only one status has it; else the error lists the names.
+- `issues update` moved an issue to the default project of the folder, even without `--project`.
+- JSON shows an empty list as `[]`, not as `null`, for labels, children, attachments and comments. `null` means that the command did not load them. (#74, thanks @FelixLisczyk)
 - A team could not be found by its ID, and teams after the first 50 not at all. (#71, #72, thanks @TheRealAlexV)
 - `issues get --output json` cut comments at 200 characters and removed their Markdown, and stopped at 50 comments. (#76, thanks @FelixLisczyk)
 - Errors show Linear's explanation, such as "description must be shorter than or equal to 255 characters", instead of a piece of our request. (#63, #69)

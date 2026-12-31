@@ -16,6 +16,7 @@ type filterResolver interface {
 	labelResolver
 	ResolveTeamIdentifier(keyOrName string) (string, error)
 	ResolveProjectIdentifier(nameOrID, teamID string) (string, error)
+	ResolveMilestoneIdentifier(nameOrID, projectID string) (string, error)
 	ResolveCycleIdentifier(numberOrNameOrID, teamID string) (string, error)
 	WorkflowClient() *workflows.Client
 }
@@ -50,6 +51,11 @@ func resolveIssueFilters(r filterResolver, in *SearchFilters) (*core.IssueSearch
 	if in.ProjectID != "" { // works without a team: searches the whole workspace
 		if out.ProjectID, err = r.ResolveProjectIdentifier(in.ProjectID, out.TeamID); err != nil {
 			return nil, fmt.Errorf("failed to resolve project '%s': %w", in.ProjectID, err)
+		}
+	}
+	if in.MilestoneID != "" {
+		if out.MilestoneID, err = r.ResolveMilestoneIdentifier(in.MilestoneID, out.ProjectID); err != nil {
+			return nil, fmt.Errorf("failed to resolve milestone '%s': %w", in.MilestoneID, err)
 		}
 	}
 	if err := applyOwnershipFilter(r, in.AssigneeID, in.DelegateID, out); err != nil {

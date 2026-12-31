@@ -270,11 +270,17 @@ LABEL MODES:
   # Assign to yourself
   linear issues update CEN-123 --assignee me
 
+  # Put it in a milestone of its project
+  linear issues update CEN-123 --milestone Beta
+
   # Give the work to an agent; the owner stays the same
   linear issues update CEN-123 --delegate builder
 
   # Replace all labels (existing labels are removed)
   linear issues update CEN-123 --labels "backend,security"
+
+  # Remove all labels
+  linear issues update CEN-123 --labels none
 
   # Add labels without removing existing ones
   linear issues update CEN-123 --add-labels "bug,urgent"
@@ -292,6 +298,9 @@ LABEL MODES:
 			deps, err := getDeps(cmd)
 			if err != nil {
 				return err
+			}
+			if flags.labels == "" && cmd.Flags().Changed("labels") {
+				return fmt.Errorf("--labels is empty; use '--labels none' to remove all labels")
 			}
 			input, err := flags.input(deps.Client)
 			if err != nil {
@@ -407,12 +416,7 @@ func newIssuesCommentsCmd() *cobra.Command {
 				if err != nil {
 					return "", fmt.Errorf("failed to get comments: %w", err)
 				}
-				total := len(comments)
-				comments = newestComments(comments, last)
-				if output.IsJSON() {
-					return format.New().RenderCommentList(comments, format.VerbosityFull, output), nil
-				}
-				return renderComments(issue.Identifier, comments, total), nil
+				return showComments(issue.Identifier, comments, last, output), nil
 			})
 		},
 	}
@@ -421,6 +425,16 @@ func newIssuesCommentsCmd() *cobra.Command {
 	out.registerOutput(cmd)
 
 	return cmd
+}
+
+// showComments writes the comments on an issue or a project; if last is above
+// zero, only that many of the newest ones
+func showComments(target string, comments []core.Comment, last int, output format.OutputType) string {
+	shown := newestComments(comments, last)
+	if output.IsJSON() {
+		return format.New().RenderCommentList(shown, format.VerbosityFull, output)
+	}
+	return renderComments(target, shown, len(comments))
 }
 
 // newestComments sorts comments from old to new. If last is above zero, it keeps

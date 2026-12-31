@@ -14,6 +14,7 @@ import (
 	"github.com/joa23/linear-cli/pkg/linear/documents"
 	"github.com/joa23/linear-cli/pkg/linear/identifiers"
 	"github.com/joa23/linear-cli/pkg/linear/issues"
+	"github.com/joa23/linear-cli/pkg/linear/milestones"
 	"github.com/joa23/linear-cli/pkg/linear/projects"
 	"github.com/joa23/linear-cli/pkg/linear/teams"
 	"github.com/joa23/linear-cli/pkg/linear/users"
@@ -37,6 +38,7 @@ type Client struct {
 	Attachments   *attachments.Client
 	Cycles        *cycles.Client
 	Documents     *documents.Client
+	Milestones    *milestones.Client
 
 	// Resolver for human-readable identifier translation
 	resolver *Resolver
@@ -89,11 +91,40 @@ func storedTokenProvider(storage *token.Storage, stored *token.TokenData) token.
 		clientID = firstNonEmpty(cfg.Linear.ClientID, clientID)
 		clientSecret = firstNonEmpty(cfg.Linear.ClientSecret, clientSecret)
 	}
+	return appTokenProvider(storage, stored, clientID, clientSecret)
+}
+
+// appTokenProvider renews the token through the given Linear app
+func appTokenProvider(storage *token.Storage, stored *token.TokenData, clientID, clientSecret string) token.TokenProvider {
 	if clientID == "" || clientSecret == "" || stored.RefreshToken == "" {
 		return token.NewStaticProvider(stored.AccessToken)
 	}
 	handler := oauth.NewHandlerWithClient(clientID, clientSecret, core.GetSharedHTTPClient())
 	return token.NewRefreshingProvider(token.NewRefresher(storage, oauth.NewRefresherAdapter(handler)))
+}
+
+// WorkspaceLogin is a login in one of several workspaces: its Linear app and
+// stored token
+type WorkspaceLogin struct {
+	TokenPath    string
+	ClientID     string
+	ClientSecret string
+}
+
+// NewWorkspaceClient creates a client for a login in a named workspace. It
+// ignores LINEAR_* environment variables, which may belong to another workspace.
+// It returns nil if there is no stored token.
+func NewWorkspaceClient(login WorkspaceLogin) *Client {
+	storage := token.NewStorage(login.TokenPath)
+	if exists, err := storage.TokenExistsWithError(); err != nil || !exists {
+		return nil
+	}
+	stored, err := storage.LoadTokenData()
+	if err != nil {
+		return nil
+	}
+	provider := appTokenProvider(storage, stored, login.ClientID, login.ClientSecret)
+	return newClient(core.NewBaseClientWithProvider(provider), stored.AccessToken, stored.AuthMode)
 }
 
 // AgentLogin identifies one named agent: its Linear app and stored token
@@ -135,6 +166,7 @@ func newClient(base *core.BaseClient, apiToken, authMode string) *Client {
 		Attachments:   attachments.NewClient(base),
 		Cycles:        cycles.NewClient(base),
 		Documents:     documents.NewClient(base),
+		Milestones:    milestones.NewClient(base),
 		apiToken:      apiToken,
 		authMode:      authMode,
 	}
@@ -227,6 +259,10 @@ func (c *Client) TeamClient() *teams.Client {
 
 func (c *Client) DocumentClient() *documents.Client {
 	return c.Documents
+}
+
+func (c *Client) MilestoneClient() *milestones.Client {
+	return c.Milestones
 }
 
 // Direct method delegates for backward compatibility
@@ -599,6 +635,12 @@ func (c *Client) ResolveLabelIdentifier(labelName string, teamID string) (string
 
 func (c *Client) ResolveProjectIdentifier(nameOrID string, teamID string) (string, error) {
 	return c.resolver.ResolveProject(nameOrID, teamID)
+}
+
+// ResolveMilestoneIdentifier finds a milestone by name or UUID. An empty project
+// ID searches the whole workspace.
+func (c *Client) ResolveMilestoneIdentifier(nameOrID, projectID string) (string, error) {
+	return c.resolver.ResolveMilestone(nameOrID, projectID)
 }
 
 // Issue search operations

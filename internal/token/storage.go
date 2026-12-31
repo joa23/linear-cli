@@ -3,9 +3,9 @@ package token
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/joa23/linear-cli/internal/configdir"
 	"github.com/joa23/linear-cli/internal/fileutil"
 	"os"
-	"path/filepath"
 	"time"
 )
 
@@ -123,24 +123,14 @@ func (s *Storage) DeleteToken() error {
 	return nil
 }
 
-// GetDefaultTokenPath returns the default path for storing tokens.
-//
-// Token location strategy:
-// - Primary: ~/.config/linear/token (XDG standard)
-// - Fallback: .config/linear/token (current directory)
-//
-// Why home directory: Tokens are user-specific credentials. Storing them
-// in the home directory ensures they're not accidentally committed to
-// version control and are isolated per user on multi-user systems.
+// GetDefaultTokenPath returns where your default login is stored
 func GetDefaultTokenPath() string {
-	homeDir, err := os.UserHomeDir()
-	if err != nil {
-		// Fallback to current directory if home dir unavailable
-		// This might happen in restricted environments or containers
-		return ".config/linear/token"
-	}
+	return configdir.Path("token")
+}
 
-	return filepath.Join(homeDir, ".config", "linear", "token")
+// GetWorkspaceTokenPath returns where your login in a named workspace is stored
+func GetWorkspaceTokenPath(workspace string) string {
+	return configdir.Path("workspaces", workspace, "token")
 }
 
 // LoadTokenFromEnv loads a Linear token from environment variables.

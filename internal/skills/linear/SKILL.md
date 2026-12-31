@@ -76,6 +76,11 @@ linear i react <ID> 👍                   # Add reaction
 
 # Projects (alias: p)
 linear p list [--mine]                   # List projects
+linear p comment <project> -b "text"     # Comment; --update --health at-risk posts a status update
+linear p updates <project>               # Status updates (also: comments, links)
+linear p link <project> <url> --title x  # Add a link
+linear m list -P <project>               # Milestones (also: get, create, update, delete)
+linear i update CEN-123 -m Beta          # Put an issue in a milestone of its project; 'none' clears
 linear p create <name> [flags]           # Create project
 
 # Documents (alias: docs)
@@ -135,7 +140,8 @@ linear cycles analyze --team CEN --output json > velocity.json
 **Supported commands:**
 - `issues list`, `issues get`
 - `cycles list`, `cycles get`, `cycles analyze`
-- `projects list`, `projects get`
+- `projects list`, `projects get`, `projects links`, `projects updates`, `projects comments`
+- `milestones list`, `milestones get`
 - `documents list`, `documents get`, `documents create`, `documents update`
 - `teams list`, `teams get`, `teams labels`, `teams states`
 - `users list`, `users get`, `users me`

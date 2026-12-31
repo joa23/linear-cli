@@ -763,7 +763,6 @@ func TestFormatter_Issue_Detailed_CommentsHint(t *testing.T) {
 		}
 	})
 
-
 	t.Run("JSON full does NOT truncate comment body", func(t *testing.T) {
 		result := f.RenderIssue(issue, VerbosityFull, OutputJSON)
 		if !strings.Contains(result, "The fix should be straightforward") {
@@ -1164,6 +1163,21 @@ func TestIssueJSON_CommentsAreCompleteAndNameTheirParent(t *testing.T) {
 		}
 		if got.Comments[0].Body != body || got.Comments[0].Parent.ID != "top" || got.CompletedAt != done {
 			t.Errorf("%v: %+v", verbosity, got)
+		}
+	}
+}
+
+func TestIssueJSON_EmptyListsAreNotNull(t *testing.T) {
+	loaded := &core.Issue{Identifier: "A-1", Comments: &core.CommentConnection{}, Attachments: &core.AttachmentConnection{}}
+	for _, verbosity := range []Verbosity{VerbosityDetailed, VerbosityFull} {
+		var got map[string]interface{}
+		if err := json.Unmarshal([]byte(New().RenderIssue(loaded, verbosity, OutputJSON)), &got); err != nil {
+			t.Fatal(err)
+		}
+		for _, field := range []string{"labels", "children", "attachments", "comments"} {
+			if got[field] == nil {
+				t.Errorf("%v: %s is null", verbosity, field)
+			}
 		}
 	}
 }

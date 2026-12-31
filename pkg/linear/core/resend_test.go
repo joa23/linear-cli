@@ -101,3 +101,23 @@ func TestExecuteRequest_WarnsAboutEveryLostChange(t *testing.T) {
 		})
 	}
 }
+
+// connectLate fails to connect once, so the first request never leaves
+type connectLate struct{ calls int }
+
+func (c *connectLate) RoundTrip(*http.Request) (*http.Response, error) {
+	if c.calls++; c.calls == 1 {
+		return nil, &net.OpError{Op: "dial", Err: &net.DNSError{IsTimeout: true, IsTemporary: true}}
+	}
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"data":{}}`))}, nil
+}
+
+func TestExecuteRequest_RepeatsAChangeThatWasNeverSent(t *testing.T) {
+	sleep = func(time.Duration) {}
+	defer func() { sleep = time.Sleep }()
+	transport := &connectLate{}
+	client := &BaseClient{tokenProvider: &fakeTokens{current: "t"}, HTTPClient: &http.Client{Transport: transport}, baseURL: "http://linear.test"}
+	if err := client.ExecuteRequest("mutation M { x }", nil, nil); err != nil || transport.calls != 2 {
+		t.Errorf("error = %v after %d calls", err, transport.calls)
+	}
+}

@@ -25,6 +25,7 @@ func NewIssueService(client IssueClientOperations, formatter *format.Formatter) 
 type SearchFilters struct {
 	TeamID          string
 	ProjectID       string
+	MilestoneID     string // Name or ID
 	AssigneeID      string // Person: name, email, ID, "me" or "none"
 	DelegateID      string // Agent: name, ID, "me" or "none"
 	CycleID         string
@@ -82,6 +83,7 @@ type CreateIssueInput struct {
 	AssigneeID  string // Person who owns the issue
 	DelegateID  string // Agent who works on the issue
 	ProjectID   string
+	MilestoneID string // Name or ID; needs a project
 	ParentID    string
 	CycleID     string
 	Priority    *int
@@ -144,6 +146,11 @@ func (s *IssueService) Create(input *CreateIssueInput, outputType format.OutputT
 			return "", fmt.Errorf("failed to resolve project '%s': %w", input.ProjectID, err)
 		}
 		createInput.ProjectID = projectID
+	}
+	if !isNoneOrEmpty(input.MilestoneID) {
+		if createInput.MilestoneID, err = resolveMilestone(s.client, input.MilestoneID, createInput.ProjectID); err != nil {
+			return "", err
+		}
 	}
 
 	if !isNoneOrEmpty(input.CycleID) {

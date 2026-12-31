@@ -71,7 +71,7 @@ func (s *TeamService) GetLabels(identifier string, verbosity format.Verbosity, o
 	// Format labels as simple list
 	output := fmt.Sprintf("LABELS (%d)\n────────────────────────────────────────\n", len(labels))
 	for _, label := range labels {
-		output += fmt.Sprintf("  %s [%s]\n", label.Name, label.Color)
+		output += fmt.Sprintf("  %s [%s]%s\n", label.Name, label.Color, labelGroup(label))
 		if label.Description != "" {
 			output += fmt.Sprintf("    %s\n", label.Description)
 		}

@@ -21,6 +21,7 @@ type Services struct {
 	Attachments *AttachmentService
 	IssueExport *IssueExportService
 	Documents   *DocumentService
+	Milestones  *MilestoneService
 }
 
 // New creates all services with a shared Linear client and formatter
@@ -39,5 +40,6 @@ func New(client *linear.Client) *Services {
 		Attachments: NewAttachmentService(client, formatter),
 		IssueExport: NewIssueExportService(client),
 		Documents:   NewDocumentService(client, formatter),
+		Milestones:  NewMilestoneService(client, formatter),
 	}
 }

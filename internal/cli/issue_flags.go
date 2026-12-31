@@ -12,7 +12,7 @@ import (
 
 // issueFilterFlags are the filters that `issues list` and `search` share
 type issueFilterFlags struct {
-	team, project                             string
+	team, project, milestone                  string
 	state, priority, cycle                    string
 	assignee, delegate                        string
 	labels, excludeLabels                     string
@@ -26,6 +26,7 @@ func (f *issueFilterFlags) register(cmd *cobra.Command) {
 	flags := cmd.Flags()
 	flags.StringVarP(&f.team, "team", "t", "", TeamFlagDescription)
 	flags.StringVarP(&f.project, "project", "P", "", ProjectFlagDescription)
+	flags.StringVarP(&f.milestone, "milestone", "m", "", "Filter by project milestone (name or ID)")
 	flags.StringVar(&f.state, "state", "", "Filter by workflow state (comma-separated, e.g., 'Backlog,Todo,In Progress')")
 	flags.StringVar(&f.priority, "priority", "", "Filter by priority: 0-4 or none/urgent/high/normal/low")
 	flags.StringVarP(&f.assignee, "assignee", "a", "", AssigneeFlagDescription)
@@ -58,6 +59,7 @@ func (f *issueFilterFlags) filters() (*service.SearchFilters, error) {
 	filters := &service.SearchFilters{
 		TeamID:          firstNonEmpty(f.team, GetDefaultTeam()),
 		ProjectID:       firstNonEmpty(f.project, GetDefaultProject()),
+		MilestoneID:     f.milestone,
 		StateIDs:        parseCommaSeparated(f.state),
 		Priority:        priority,
 		AssigneeID:      f.assignee,
@@ -85,6 +87,7 @@ func (f *issueFilterFlags) filters() (*service.SearchFilters, error) {
 // issueFieldFlags are the fields that `issues create` and `issues update` share
 type issueFieldFlags struct {
 	team, project, parent  string
+	milestone              string
 	description            string
 	state, priority, cycle string
 	labels                 string
@@ -101,6 +104,7 @@ func (f *issueFieldFlags) register(cmd *cobra.Command) {
 	flags.StringVarP(&f.priority, "priority", "p", "", "Priority: 0-4 or none/urgent/high/normal/low")
 	flags.StringVarP(&f.cycle, "cycle", "c", "", "Cycle number or name (e.g., 'current', 'next'), or 'none'")
 	flags.StringVarP(&f.project, "project", "P", "", ProjectFlagDescription+", or 'none'")
+	flags.StringVarP(&f.milestone, "milestone", "m", "", "Milestone of the project (name or ID), or 'none'")
 	flags.StringVarP(&f.assignee, "assignee", "a", "", AssigneeFlagDescription)
 	flags.StringVar(&f.delegate, "delegate", "", DelegateFlagDescription)
 	flags.StringVar(&f.dueDate, "due", "", "Due date YYYY-MM-DD, or 'none'")
@@ -155,6 +159,7 @@ func (f *issueCreateFlags) input(title string, client *linear.Client) (*service.
 		LabelIDs:    parseCommaSeparated(f.labels),
 		CycleID:     f.cycle,
 		ProjectID:   firstNonEmpty(f.project, GetDefaultProject()),
+		MilestoneID: f.milestone,
 		AssigneeID:  f.assignee,
 		DelegateID:  f.delegate,
 		DueDate:     f.dueDate,
@@ -181,7 +186,7 @@ func (f *issueUpdateFlags) register(cmd *cobra.Command) {
 	cmd.Flags().StringVarP(&f.team, "team", "t", "", "Move the issue to this team (ID or key)")
 	cmd.Flags().StringVarP(&f.title, "title", "T", "", "Update issue title")
 	cmd.Flags().StringVarP(&f.estimate, "estimate", "e", "", "Update story points estimate")
-	cmd.Flags().StringVarP(&f.labels, "labels", "l", "", "Replace ALL labels (comma-separated); removes existing labels")
+	cmd.Flags().StringVarP(&f.labels, "labels", "l", "", "Replace ALL labels (comma-separated), or 'none' to remove all")
 	cmd.Flags().StringVar(&f.addLabels, "add-labels", "", "Add labels without removing existing ones (comma-separated)")
 	cmd.Flags().StringVar(&f.removeLabels, "remove-labels", "", "Remove specific labels without affecting others (comma-separated)")
 }
@@ -189,7 +194,7 @@ func (f *issueUpdateFlags) register(cmd *cobra.Command) {
 // isEmpty reports whether the user asked for no change at all
 func (f *issueUpdateFlags) isEmpty() bool {
 	return len(f.attachFiles) == 0 && firstNonEmpty(
-		f.team, f.project, f.parent, f.description, f.state, f.priority, f.cycle, f.labels,
+		f.team, f.project, f.milestone, f.parent, f.description, f.state, f.priority, f.cycle, f.labels,
 		f.assignee, f.delegate, f.dueDate, f.dependsOn, f.blockedBy,
 		f.title, f.estimate, f.addLabels, f.removeLabels) == ""
 }
@@ -225,12 +230,13 @@ func (f *issueUpdateFlags) input(client *linear.Client) (*service.UpdateIssueInp
 		AddLabelIDs:    parseCommaSeparated(f.addLabels),
 		RemoveLabelIDs: parseCommaSeparated(f.removeLabels),
 		CycleID:        optionalString(f.cycle),
-		ProjectID:      optionalString(firstNonEmpty(f.project, GetDefaultProject())),
+		ProjectID:      optionalString(f.project), // never the folder's default: that would move the issue
+		MilestoneID:    optionalString(f.milestone),
 		AssigneeID:     optionalString(f.assignee),
 		DelegateID:     optionalString(f.delegate),
 		DueDate:        optionalString(f.dueDate),
 		ParentID:       optionalString(f.parent),
-		TeamID:         optionalString(f.team), // never the folder's default: that would move the issue
+		TeamID:         optionalString(f.team), // as with the project
 		DependsOn:      parseCommaSeparated(f.dependsOn),
 		BlockedBy:      parseCommaSeparated(f.blockedBy),
 	}, nil

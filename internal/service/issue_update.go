@@ -18,13 +18,14 @@ type UpdateIssueInput struct {
 	AssigneeID     *string // Person who owns the issue; "none" clears it
 	DelegateID     *string // Agent who works on the issue; "none" clears it
 	ProjectID      *string // "none" clears it
+	MilestoneID    *string // "none" clears it
 	ParentID       *string // "none" clears it
 	TeamID         *string // Moves the issue to this team
 	CycleID        *string // "none" clears it
 	Priority       *int
 	Estimate       *float64
 	DueDate        *string  // "none" clears it
-	LabelIDs       []string // Replace mode: replaces all labels
+	LabelIDs       []string // Replace mode: replaces all labels; only "none" removes all
 	AddLabelIDs    []string // Additive mode: labels to add (names, resolved later)
 	RemoveLabelIDs []string // Subtractive mode: labels to remove (names, resolved later)
 	DependsOn      []string // Issue identifiers this issue depends on (stored in metadata)
@@ -104,6 +105,11 @@ func (s *IssueService) resolveUpdate(issue *core.Issue, input *UpdateIssueInput)
 			return change, err
 		}
 	}
+	if input.MilestoneID != nil {
+		if change.MilestoneID, err = s.resolveNewMilestone(issue, *input.MilestoneID, change.ProjectID); err != nil {
+			return change, err
+		}
+	}
 	if input.CycleID != nil && change.CycleID == nil || input.changesLabels() {
 		if err := s.resolveNewTeamFields(issue, input, &change); err != nil {
 			return change, err
@@ -133,6 +139,33 @@ func (s *IssueService) resolveCurrentTeamFields(issue *core.Issue, input *Update
 		change.ProjectID = &projectID
 	}
 	return nil
+}
+
+// resolveMilestone returns the ID of a milestone in a project
+func resolveMilestone(client IssueClientOperations, name, projectID string) (string, error) {
+	if projectID == "" {
+		return "", fmt.Errorf("the issue has no project, so it cannot have the milestone '%s': add --project", name)
+	}
+	id, err := client.ResolveMilestoneIdentifier(name, projectID)
+	if err != nil {
+		return "", fmt.Errorf("failed to resolve milestone '%s': %w", name, err)
+	}
+	return id, nil
+}
+
+// resolveNewMilestone looks in the project that the issue has after the update
+func (s *IssueService) resolveNewMilestone(issue *core.Issue, name string, newProjectID *string) (*string, error) {
+	if isNoneOrEmpty(name) {
+		return new(string), nil
+	}
+	projectID := ""
+	if newProjectID != nil {
+		projectID = *newProjectID
+	} else if issue.Project != nil {
+		projectID = issue.Project.ID
+	}
+	id, err := resolveMilestone(s.client, name, projectID)
+	return &id, err
 }
 
 // resolveNewTeamFields resolves the cycle and labels in the team the issue
@@ -168,6 +201,9 @@ func (in *UpdateIssueInput) changesLabels() bool {
 // resolveLabelChange returns all labels the issue has after the update. The
 // result is never nil: an empty list removes the last label.
 func (s *IssueService) resolveLabelChange(issue *core.Issue, input *UpdateIssueInput, teamID string) ([]string, error) {
+	if len(input.LabelIDs) == 1 && isNoneOrEmpty(input.LabelIDs[0]) {
+		return []string{}, nil
+	}
 	if len(input.LabelIDs) > 0 {
 		return resolveLabels(s.client, input.LabelIDs, teamID)
 	}
@@ -238,6 +274,7 @@ func hasServiceFieldsToUpdate(input core.UpdateIssueInput) bool {
 		input.AssigneeID != nil ||
 		input.DelegateID != nil ||
 		input.ProjectID != nil ||
+		input.MilestoneID != nil ||
 		input.ParentID != nil ||
 		input.TeamID != nil ||
 		input.CycleID != nil ||

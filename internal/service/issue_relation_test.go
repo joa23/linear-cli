@@ -311,3 +311,7 @@ func TestHasServiceFieldsToUpdate(t *testing.T) {
 func strPtr(s string) *string {
 	return &s
 }
+
+func (m *mockIssueClientForRelation) ResolveMilestoneIdentifier(nameOrID, projectID string) (string, error) {
+	return nameOrID + "@" + projectID, nil
+}

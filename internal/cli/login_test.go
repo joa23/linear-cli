@@ -22,7 +22,7 @@ func useTempHome(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	for _, name := range []string{"LINEAR_AGENT", "LINEAR_API_KEY", "LINEAR_CLIENT_ID", "LINEAR_CLIENT_SECRET"} {
+	for _, name := range []string{"LINEAR_AGENT", "LINEAR_API_KEY", "LINEAR_CLIENT_ID", "LINEAR_CLIENT_SECRET", "LINEAR_WORKSPACE", "XDG_CONFIG_HOME"} {
 		t.Setenv(name, "")
 	}
 	t.Chdir(t.TempDir())
@@ -38,34 +38,124 @@ func addAgent(t *testing.T, name string) {
 		&token.TokenData{AccessToken: name + "-token", AuthMode: "agent"}))
 }
 
-func TestSelectedAgent_Order(t *testing.T) {
+func TestSelectedLogin(t *testing.T) {
 	tests := []struct {
-		name, flag, env, file, want string
+		name                    string
+		agentFlag, agentEnv     string
+		workspaceFlag, spaceEnv string
+		file                    string
+		want                    login
 	}{
-		{"nothing selected", "", "", "", ""},
-		{"folder", "", "", "in-file", "in-file"},
-		{"environment beats folder", "", "in-env", "in-file", "in-env"},
-		{"flag beats all", "in-flag", "in-env", "in-file", "in-flag"},
-		{"none selects your own login", "none", "in-env", "in-file", ""},
+		{name: "nothing selected"},
+		{name: "folder", file: "agent: in-file", want: login{agent: "in-file"}},
+		{name: "environment beats folder", agentEnv: "in-env", file: "agent: in-file", want: login{agent: "in-env"}},
+		{name: "flag beats all", agentFlag: "in-flag", agentEnv: "in-env", file: "agent: in-file", want: login{agent: "in-flag"}},
+		{name: "none selects your own login", agentFlag: "none", agentEnv: "in-env", file: "agent: in-file"},
+		{name: "workspace in folder", file: "workspace: work", want: login{workspace: "work"}},
+		{name: "workspace flag beats all", workspaceFlag: "home", spaceEnv: "x", file: "workspace: work", want: login{workspace: "home"}},
+		{name: "no workspace", workspaceFlag: "none", file: "workspace: work"},
+		{name: "agent from the terminal beats workspace of the folder", agentEnv: "builder", file: "workspace: work", want: login{agent: "builder"}},
+		{name: "workspace flag beats agent of the terminal", workspaceFlag: "work", agentEnv: "builder", want: login{workspace: "work"}},
+		{name: "no workspace flag beats agent of the terminal", workspaceFlag: "none", agentEnv: "builder"},
+		{name: "no agent leaves the workspace", agentFlag: "none", agentEnv: "builder", file: "workspace: work", want: login{workspace: "work"}},
+		{name: "agent with no workspace", agentFlag: "builder", workspaceFlag: "none", want: login{agent: "builder"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			useTempHome(t)
-			t.Setenv("LINEAR_AGENT", tt.env)
-			if tt.file != "" {
-				require.NoError(t, os.WriteFile(".linear.yaml", []byte("team: QA\nagent: "+tt.file+"\n"), 0644))
-			}
-			got, err := selectedAgent(tt.flag)
+			agentFlag, workspaceFlag = tt.agentFlag, tt.workspaceFlag
+			defer func() { agentFlag, workspaceFlag = "", "" }()
+			t.Setenv("LINEAR_AGENT", tt.agentEnv)
+			t.Setenv("LINEAR_WORKSPACE", tt.spaceEnv)
+			require.NoError(t, os.WriteFile(".linear.yaml", []byte("team: QA\n"+tt.file+"\n"), 0644))
+			got, err := selectedLogin()
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, got)
 		})
 	}
+	useTempHome(t)
+	t.Setenv("LINEAR_AGENT", "builder")
+	t.Setenv("LINEAR_WORKSPACE", "work")
+	_, err := selectedLogin()
+	assert.ErrorContains(t, err, "select only one")
 }
 
-func TestSelectedAgent_BrokenFolderConfigIsAnError(t *testing.T) {
+func TestWorkspaceLogin(t *testing.T) {
+	useTempHome(t)
+	t.Setenv("LINEAR_API_KEY", "lin_api_mine")
+	_, err := clientFor(t, "--workspace", "work")
+	assert.ErrorContains(t, err, "unknown workspace 'work'", "must not use another workspace")
+
+	require.NoError(t, config.NewManager("").Update(func(c *config.Config) {
+		c.SetWorkspace("work", config.WorkspaceConfig{Name: "work", LinearClientID: "work-id", LinearClientSecret: "work-secret", Port: 1})
+	}))
+	_, err = clientFor(t, "--workspace", "work")
+	assert.ErrorContains(t, err, "not logged in to workspace 'work'", "must not use another workspace")
+
+	refuse := func(config.LinearConfig) (*token.TokenData, error) { return nil, errors.New("refused") }
+	require.Error(t, loginWorkspace("work", refuse))
+	accept := func(app config.LinearConfig) (*token.TokenData, error) {
+		assert.Equal(t, config.LinearConfig{ClientID: "work-id", ClientSecret: "work-secret", Port: 1}, app)
+		return &token.TokenData{AccessToken: "work-token", AuthMode: "user"}, nil
+	}
+	require.NoError(t, loginWorkspace("work", accept))
+	require.Error(t, loginWorkspace("../x", accept))
+
+	deps, err := clientFor(t, "--workspace", "work")
+	require.NoError(t, err)
+	assert.Equal(t, "work-token", deps.Client.GetAPIToken())
+	deps, err = clientFor(t)
+	require.NoError(t, err)
+	assert.Equal(t, "lin_api_mine", deps.Client.GetAPIToken())
+
+	require.NoError(t, logoutWorkspace("work"))
+	_, err = clientFor(t, "--workspace", "work")
+	assert.ErrorContains(t, err, "unknown workspace")
+}
+
+func TestInitStoresTheWorkspaceOfTheTeam(t *testing.T) {
+	useTempHome(t)
+	defer func() { workspaceFlag = "" }()
+	workspaceFlag = "work"
+	assert.Equal(t, ProjectConfig{Team: "QA", Workspace: "work"}, projectConfigFor("QA"))
+	require.NoError(t, os.WriteFile(".linear.yaml", []byte("team: QA\nworkspace: work\n"), 0644))
+	workspaceFlag = ""
+	assert.Equal(t, "work", projectConfigFor("CEN").Workspace)
+	workspaceFlag = "none"
+	assert.Empty(t, projectConfigFor("CEN").Workspace)
+}
+
+func TestEmptyListsInFlagsAreErrors(t *testing.T) {
+	useTempHome(t)
+	t.Setenv("LINEAR_API_KEY", "lin_api_x")
+	for want, args := range map[string][]string{
+		"--labels is empty": {"issues", "update", "CEN-1", "--title", "x", "--labels", ""},
+		"--status is empty": {"projects", "list", "--mine", "--status", ","},
+		"--health needs":    {"projects", "comment", "P", "--body", "x", "--health", "at-risk"},
+	} {
+		root := NewRootCmd()
+		root.SetArgs(args)
+		assert.ErrorContains(t, root.Execute(), want)
+	}
+}
+
+func TestIssueUpdate_DoesNotUseTheFoldersProject(t *testing.T) {
+	useTempHome(t)
+	require.NoError(t, os.WriteFile(".linear.yaml", []byte("team: QA\nproject: Folder\n"), 0644))
+	flags := issueUpdateFlags{title: "x"}
+	input, err := flags.input(nil)
+	require.NoError(t, err)
+	assert.Nil(t, input.ProjectID, "an update must not move the issue")
+	flags.project = "Other"
+	input, err = flags.input(nil)
+	require.NoError(t, err)
+	assert.Equal(t, "Other", *input.ProjectID)
+}
+
+func TestSelectedLogin_BrokenFolderConfigIsAnError(t *testing.T) {
 	useTempHome(t)
 	require.NoError(t, os.WriteFile(".linear.yaml", []byte("agent: [oops"), 0644))
-	_, err := selectedAgent("")
+	_, err := selectedLogin()
 	assert.Error(t, err, "a broken file must not silently select your own login")
 }
 
@@ -180,7 +270,7 @@ func TestAgentList_ShowsNoSecrets(t *testing.T) {
 	cfg, err := config.NewManager("").Load()
 	require.NoError(t, err)
 	for _, asJSON := range []bool{false, true} {
-		out, err := renderAgentList(cfg, "builder", asJSON)
+		out, err := renderLogins(cfg, login{agent: "builder"}, asJSON)
 		require.NoError(t, err)
 		assert.Contains(t, out, "builder")
 		assert.Contains(t, out, "anna")

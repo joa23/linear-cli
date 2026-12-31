@@ -28,7 +28,7 @@ func newAuthCmd() *cobra.Command {
 		newLoginCmd(),
 		newLogoutCmd(),
 		newStatusCmd(),
-		newAgentListCmd(),
+		newAuthListCmd(),
 	)
 
 	return authCmd
@@ -49,22 +49,33 @@ for the client ID and secret of a Linear app that has client credentials tokens
 turned on, and for the person who owns the agent's issues. Repeat it for as many
 agents as you want.
 
+To use several Linear workspaces, add --workspace. Each one needs its own Linear
+app, because an app belongs to one workspace.
+
 Run 'linear auth status' to check your current mode.`,
 		Example: `  # Your own login
   linear auth login
 
   # Store an agent, then use it
   linear auth login --agent builder
-  linear issues list --delegate me --agent builder`,
+  linear issues list --delegate me --agent builder
+
+  # Store a second workspace, then use it
+  linear auth login --workspace personal
+  linear issues list --team HOME --workspace personal`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			agent, err := selectedAgent(agentFlag)
+			selected, err := selectedLogin()
 			if err != nil {
 				return err
 			}
-			if agent != "" {
-				return loginAgent(agent, bufio.NewReader(os.Stdin), verifyAgentLogin)
+			switch {
+			case selected.agent != "":
+				return loginAgent(selected.agent, bufio.NewReader(os.Stdin), verifyAgentLogin)
+			case selected.workspace != "":
+				return loginWorkspace(selected.workspace, authorizeWorkspace)
+			default:
+				return handleLogin()
 			}
-			return handleLogin()
 		},
 	}
 }
@@ -75,14 +86,18 @@ func newLogoutCmd() *cobra.Command {
 		Short: "Log out from Linear",
 		Long:  "Remove stored Linear credentials from your system.",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			agent, err := selectedAgent(agentFlag)
+			selected, err := selectedLogin()
 			if err != nil {
 				return err
 			}
-			if agent != "" {
-				return logoutAgent(agent)
+			switch {
+			case selected.agent != "":
+				return logoutAgent(selected.agent)
+			case selected.workspace != "":
+				return logoutWorkspace(selected.workspace)
+			default:
+				return handleLogout()
 			}
-			return handleLogout()
 		},
 	}
 }
@@ -97,14 +112,18 @@ Shows your auth mode, which determines what 'me' means:
   - User mode:  --assignee me means you
   - Agent mode: --delegate me means the agent`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			agent, err := selectedAgent(agentFlag)
+			selected, err := selectedLogin()
 			if err != nil {
 				return err
 			}
-			if agent != "" {
-				return printAgentStatus(agent)
+			switch {
+			case selected.agent != "":
+				return printAgentStatus(selected.agent)
+			case selected.workspace != "":
+				return printWorkspaceStatus(selected.workspace)
+			default:
+				return handleStatus()
 			}
-			return handleStatus()
 		},
 	}
 }
@@ -136,6 +155,20 @@ func handleLogin() error {
 	}
 	printWorkspace(linear.NewClient(tokenData.AccessToken))
 	return nil
+}
+
+// authorizeWorkspace asks for access to a workspace in the browser
+func authorizeWorkspace(app config.LinearConfig) (*token.TokenData, error) {
+	authMode, err := promptAuthMode()
+	if err != nil {
+		return nil, err
+	}
+	tokenData, err := authorize(app, authMode)
+	if err != nil {
+		return nil, err
+	}
+	printWorkspace(linear.NewClient(tokenData.AccessToken))
+	return tokenData, nil
 }
 
 // loginApp returns the Linear app to log in with: from the config file, then
@@ -185,7 +218,7 @@ func authorize(app config.LinearConfig, authMode string) (*token.TokenData, erro
 	response, err := handler.HandleCallback(port, state)
 	if err != nil {
 		if strings.Contains(err.Error(), "address already in use") {
-			return nil, fmt.Errorf("port %s is already in use.\n\nTo fix this:\n  1. Find the process using port %s: lsof -i :%s\n  2. Kill it, or wait and try again\n  3. Or change the port in ~/.config/linear/config.yaml", port, port, port)
+			return nil, fmt.Errorf("port %s is already in use.\n\nTo fix this:\n  1. Find the process using port %s: lsof -i :%s\n  2. Kill it, or wait and try again\n  3. Or change the port in %s", port, port, port, config.NewManager("").GetConfigPath())
 		}
 		return nil, fmt.Errorf("OAuth callback failed: %w", err)
 	}

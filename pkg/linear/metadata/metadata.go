@@ -3,6 +3,7 @@ package metadata
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"regexp"
 	"strings"
 )
@@ -37,7 +38,7 @@ func ExtractMetadataFromDescription(description string) (map[string]interface{},
 		// If JSON is malformed, log it but still remove the metadata section
 		// Why: We don't want malformed metadata to break issue retrieval.
 		// The description is still valid even if metadata parsing fails.
-		fmt.Printf("Warning: Failed to parse metadata JSON: %v\n", err)
+		fmt.Fprintf(os.Stderr, "Warning: Failed to parse metadata JSON: %v\n", err) // stdout may hold JSON
 		// Remove the malformed metadata section from description
 		cleanDescription := metadataRegex.ReplaceAllString(description, "")
 		// Clean up extra newlines that might be left after removal

@@ -74,7 +74,8 @@ func (bc *BaseClient) GetToken() (string, error) {
 // token once. The caller must handle any other status code.
 //
 // A change (mutation) is not sent again after a dropped connection or a server
-// error: Linear may have saved it, and a repeat could create a duplicate.
+// error: Linear may have saved it, and a repeat could create a duplicate. If the
+// connection was never made, a repeat is safe.
 func (bc *BaseClient) makeRequestWithRetry(req *http.Request, isChange bool) (*http.Response, error) {
 	// A request body can be read only once, so keep a copy for each attempt
 	var body []byte
@@ -103,7 +104,7 @@ func (bc *BaseClient) makeRequestWithRetry(req *http.Request, isChange bool) (*h
 			if isChange && !neverSent(err) {
 				return nil, &UncertainChangeError{Err: err}
 			}
-			if !isChange && isTemporary(err) && attempt < maxRetries {
+			if isTemporary(err) && attempt < maxRetries {
 				sleep(backoff(attempt))
 				continue
 			}

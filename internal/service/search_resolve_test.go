@@ -342,3 +342,11 @@ func TestSearchService_Search_ProjectResolutionError(t *testing.T) {
 		t.Fatal("expected error from project resolution failure")
 	}
 }
+
+func (m *mockIssueClient) ResolveMilestoneIdentifier(nameOrID, projectID string) (string, error) {
+	return nameOrID + "@" + projectID, nil
+}
+
+func (m *mockSearchClient) ResolveMilestoneIdentifier(nameOrID, projectID string) (string, error) {
+	return nameOrID + "@" + projectID, nil
+}

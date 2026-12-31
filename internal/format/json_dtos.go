@@ -31,28 +31,29 @@ type IssueCompactDTO struct {
 
 // issueBaseFields contains the shared fields between IssueDetailedDTO and IssueFullDTO.
 type issueBaseFields struct {
-	Identifier  string          `json:"identifier"`
-	Title       string          `json:"title"`
-	Description string          `json:"description"`
-	State       *StateDTO       `json:"state"`
-	Priority    *int            `json:"priority"`
-	Assignee    *UserDTO        `json:"assignee"`
-	Delegate    *UserDTO        `json:"delegate,omitempty"`
-	Creator     *UserDTO        `json:"creator"`
-	Estimate    *float64        `json:"estimate"`
-	DueDate     *string         `json:"dueDate"`
-	Labels      []LabelDTO      `json:"labels"`
-	Project     *ProjectRefDTO  `json:"project"`
-	Cycle       *CycleRefDTO    `json:"cycle"`
-	Parent      *IssueRefDTO    `json:"parent"`
-	Children    []IssueRefDTO   `json:"children"`
-	Attachments []AttachmentDTO `json:"attachments"`
-	CreatedAt   string          `json:"createdAt"`
-	UpdatedAt   string          `json:"updatedAt"`
-	StartedAt   *string         `json:"startedAt"`
-	CompletedAt *string         `json:"completedAt"`
-	CanceledAt  *string         `json:"canceledAt"`
-	URL         string          `json:"url"`
+	Identifier  string           `json:"identifier"`
+	Title       string           `json:"title"`
+	Description string           `json:"description"`
+	State       *StateDTO        `json:"state"`
+	Priority    *int             `json:"priority"`
+	Assignee    *UserDTO         `json:"assignee"`
+	Delegate    *UserDTO         `json:"delegate,omitempty"`
+	Creator     *UserDTO         `json:"creator"`
+	Estimate    *float64         `json:"estimate"`
+	DueDate     *string          `json:"dueDate"`
+	Labels      []LabelDTO       `json:"labels"`
+	Project     *ProjectRefDTO   `json:"project"`
+	Milestone   *MilestoneRefDTO `json:"milestone"`
+	Cycle       *CycleRefDTO     `json:"cycle"`
+	Parent      *IssueRefDTO     `json:"parent"`
+	Children    []IssueRefDTO    `json:"children"`
+	Attachments []AttachmentDTO  `json:"attachments"`
+	CreatedAt   string           `json:"createdAt"`
+	UpdatedAt   string           `json:"updatedAt"`
+	StartedAt   *string          `json:"startedAt"`
+	CompletedAt *string          `json:"completedAt"`
+	CanceledAt  *string          `json:"canceledAt"`
+	URL         string           `json:"url"`
 }
 
 // IssueFullDTO contains complete issue details (~500 tokens)
@@ -202,6 +203,12 @@ type ProjectRefDTO struct {
 	Name string `json:"name"`
 }
 
+// MilestoneRefDTO is a minimal milestone reference
+type MilestoneRefDTO struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
 // CycleRefDTO is a minimal cycle reference
 type CycleRefDTO struct {
 	ID     string `json:"id"`
@@ -336,6 +343,8 @@ func populateIssueBase(issue *core.Issue) issueBaseFields {
 		CompletedAt: issue.CompletedAt,
 		CanceledAt:  issue.CanceledAt,
 		URL:         issue.URL,
+		Labels:      []LabelDTO{},
+		Children:    []IssueRefDTO{},
 	}
 
 	if issue.Assignee != nil {
@@ -379,6 +388,10 @@ func populateIssueBase(issue *core.Issue) issueBaseFields {
 		}
 	}
 
+	if issue.ProjectMilestone != nil {
+		base.Milestone = &MilestoneRefDTO{ID: issue.ProjectMilestone.ID, Name: issue.ProjectMilestone.Name}
+	}
+
 	if issue.Cycle != nil {
 		base.Cycle = &CycleRefDTO{
 			ID:     issue.Cycle.ID,
@@ -406,7 +419,7 @@ func populateIssueBase(issue *core.Issue) issueBaseFields {
 		}
 	}
 
-	if issue.Attachments != nil && len(issue.Attachments.Nodes) > 0 {
+	if issue.Attachments != nil { // null means "not loaded"
 		base.Attachments = make([]AttachmentDTO, len(issue.Attachments.Nodes))
 		for i, att := range issue.Attachments.Nodes {
 			base.Attachments[i] = AttachmentToDTO(&att)
@@ -420,7 +433,7 @@ func populateIssueBase(issue *core.Issue) issueBaseFields {
 func IssueToFullDTO(issue *core.Issue) IssueFullDTO {
 	dto := IssueFullDTO{issueBaseFields: populateIssueBase(issue)}
 
-	if issue.Comments != nil && len(issue.Comments.Nodes) > 0 {
+	if issue.Comments != nil { // null means "not loaded"
 		dto.Comments = make([]CommentDTO, len(issue.Comments.Nodes))
 		for i, comment := range issue.Comments.Nodes {
 			dto.Comments[i] = CommentDTO{
@@ -444,7 +457,7 @@ func IssueToFullDTO(issue *core.Issue) IssueFullDTO {
 func IssueToDetailedDTO(issue *core.Issue) IssueDetailedDTO {
 	dto := IssueDetailedDTO{issueBaseFields: populateIssueBase(issue)}
 
-	if issue.Comments != nil && len(issue.Comments.Nodes) > 0 {
+	if issue.Comments != nil { // null means "not loaded"
 		dto.Comments = make([]CommentSummaryDTO, len(issue.Comments.Nodes))
 		for i, comment := range issue.Comments.Nodes {
 			dto.Comments[i] = CommentSummaryDTO{

@@ -2,7 +2,7 @@ package token
 
 import (
 	"fmt"
-	"path/filepath"
+	"github.com/joa23/linear-cli/internal/configdir"
 	"sync"
 	"time"
 )
@@ -80,5 +80,5 @@ func (p *AgentProvider) renew() (string, error) {
 
 // GetAgentTokenPath returns where the token of a named agent is stored
 func GetAgentTokenPath(agent string) string {
-	return filepath.Join(filepath.Dir(GetDefaultTokenPath()), "agents", agent, "token")
+	return configdir.Path("agents", agent, "token")
 }

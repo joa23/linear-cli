@@ -13,7 +13,7 @@ func newProjectsCmd() *cobra.Command {
 		Use:     "projects",
 		Aliases: []string{"p", "project"},
 		Short:   "Manage Linear projects",
-		Long:    "List, view, create, and update Linear projects.",
+		Long:    "List, view, create and update Linear projects, their links, comments and status updates.",
 	}
 
 	cmd.AddCommand(
@@ -21,6 +21,12 @@ func newProjectsCmd() *cobra.Command {
 		newProjectsGetCmd(),
 		newProjectsCreateCmd(),
 		newProjectsUpdateCmd(),
+		newProjectsCommentCmd(),
+		newProjectsCommentsCmd(),
+		newProjectsUpdatesCmd(),
+		newProjectsLinkCmd(),
+		newProjectsLinksCmd(),
+		newProjectsUnlinkCmd(),
 	)
 
 	return cmd
@@ -61,7 +67,11 @@ func newProjectsListCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			filters := &service.ProjectFilters{Mine: mine, Statuses: parseCommaSeparated(status), Limit: limit, After: page.after}
+			statuses := parseCommaSeparated(status)
+			if len(statuses) == 0 && cmd.Flags().Changed("status") {
+				return fmt.Errorf("--status is empty; leave it out to list all projects")
+			}
+			filters := &service.ProjectFilters{Mine: mine, Statuses: statuses, Limit: limit, After: page.after}
 			if !mine {
 				if filters.TeamID, err = teamOrDefault(team); err != nil {
 					return err

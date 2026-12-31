@@ -3,6 +3,7 @@ package service
 import (
 	"github.com/joa23/linear-cli/internal/format"
 	"github.com/joa23/linear-cli/pkg/linear/core"
+	"github.com/joa23/linear-cli/pkg/linear/milestones"
 )
 
 // IssueServiceInterface defines the contract for issue operations
@@ -31,6 +32,22 @@ type ProjectServiceInterface interface {
 	Search(filters *ProjectFilters, verbosity format.Verbosity, outputType format.OutputType) (string, error)
 	Create(input *CreateProjectInput) (string, error)
 	Update(projectID string, input *UpdateProjectInput) (string, error)
+	ListLinks(in ProjectRef, outputType format.OutputType) (string, error)
+	AddLink(in ProjectRef, url, label string) (*core.ProjectLink, error)
+	DeleteLink(linkID string) error
+	ListUpdates(in ProjectRef, limit int, after string, outputType format.OutputType) (string, error)
+	PostUpdate(in ProjectRef, body, health string) (*core.ProjectUpdate, error)
+	ListComments(in ProjectRef) ([]core.Comment, error)
+	AddComment(in ProjectRef, body string) (*core.Comment, error)
+}
+
+// MilestoneServiceInterface defines the contract for milestone operations
+type MilestoneServiceInterface interface {
+	List(in ProjectRef, outputType format.OutputType) (string, error)
+	Get(nameOrID string, in ProjectRef, outputType format.OutputType) (string, error)
+	Create(in ProjectRef, fields milestones.Fields, outputType format.OutputType) (string, error)
+	Update(nameOrID string, in ProjectRef, fields milestones.Fields, outputType format.OutputType) (string, error)
+	Delete(nameOrID string, in ProjectRef) error
 }
 
 // SearchServiceInterface defines the contract for unified search
@@ -78,4 +95,5 @@ var (
 	_ LabelServiceInterface      = (*LabelService)(nil)
 	_ TaskExportServiceInterface = (*TaskExportService)(nil)
 	_ DocumentServiceInterface   = (*DocumentService)(nil)
+	_ MilestoneServiceInterface  = (*MilestoneService)(nil)
 )

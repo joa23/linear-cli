@@ -3,9 +3,9 @@ package config
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"time"
 
+	"github.com/joa23/linear-cli/internal/configdir"
 	"github.com/joa23/linear-cli/internal/fileutil"
 	"gopkg.in/yaml.v3"
 )
@@ -35,6 +35,7 @@ type WorkspaceConfig struct {
 	LinearClientID     string `yaml:"linear_client_id"`
 	LinearClientSecret string `yaml:"linear_client_secret"`
 	Description        string `yaml:"description,omitempty"`
+	Port               int    `yaml:"port,omitempty"` // OAuth callback port
 }
 
 // Manager handles configuration file operations with support for:
@@ -48,15 +49,8 @@ type Manager struct {
 
 // NewManager creates a new configuration manager
 func NewManager(configPath string) *Manager {
-	// If no path provided, use default (XDG standard)
 	if configPath == "" {
-		homeDir, err := os.UserHomeDir()
-		if err != nil {
-			// Fallback to current directory
-			configPath = ".config/linear/config.yaml"
-		} else {
-			configPath = filepath.Join(homeDir, ".config", "linear", "config.yaml")
-		}
+		configPath = configdir.Path("config.yaml")
 	}
 
 	return &Manager{

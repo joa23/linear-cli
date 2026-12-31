@@ -18,16 +18,21 @@ type AgentConfig struct {
 // selects an agent
 const NoAgent = "none"
 
-// agentNamePattern keeps names safe to use as folder names
-var agentNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+// loginNamePattern keeps names safe to use as folder names
+var loginNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
 // ValidateAgentName checks a local agent name
 func ValidateAgentName(name string) error {
-	if !agentNamePattern.MatchString(name) {
-		return fmt.Errorf("invalid agent name '%s': use only a-z, 0-9 and '-'", name)
+	return validateName("agent", name)
+}
+
+// validateName checks a local name for a login; kind is used in the error
+func validateName(kind, name string) error {
+	if !loginNamePattern.MatchString(name) {
+		return fmt.Errorf("invalid %s name '%s': use only a-z, 0-9 and '-'", kind, name)
 	}
 	if name == NoAgent || name == "me" {
-		return fmt.Errorf("invalid agent name '%s': this word has a special meaning", name)
+		return fmt.Errorf("invalid %s name '%s': this word has a special meaning", kind, name)
 	}
 	return nil
 }
@@ -40,10 +45,7 @@ func (c *Config) Agent(name string) (AgentConfig, error) {
 	}
 	agent, ok := c.Agents[name]
 	if !ok {
-		known := "none"
-		if len(c.Agents) > 0 {
-			known = strings.Join(c.AgentNames(), ", ")
-		}
+		known := firstOr(strings.Join(c.AgentNames(), ", "), "none")
 		return AgentConfig{}, fmt.Errorf("unknown agent '%s' (known agents: %s). Run 'linear auth login --agent %s'", name, known, name)
 	}
 	return agent, nil
@@ -51,8 +53,12 @@ func (c *Config) Agent(name string) (AgentConfig, error) {
 
 // AgentNames returns the names of all configured agents in alphabetical order
 func (c *Config) AgentNames() []string {
-	names := make([]string, 0, len(c.Agents))
-	for name := range c.Agents {
+	return sortedKeys(c.Agents)
+}
+
+func sortedKeys[T any](entries map[string]T) []string {
+	names := make([]string, 0, len(entries))
+	for name := range entries {
 		names = append(names, name)
 	}
 	sort.Strings(names)

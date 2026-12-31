@@ -89,9 +89,10 @@ func (ic *Client) ListAllIssues(filter *core.IssueFilter) (*core.ListAllIssuesRe
 		query ListAllIssues($first: Int!, $after: String, $filter: IssueFilter, $orderBy: PaginationOrderBy) {
 			issues(first: $first, after: $after, filter: $filter, orderBy: $orderBy) {
 				nodes {
-					id identifier title description priority createdAt updatedAt
+					id identifier title description priority estimate dueDate createdAt updatedAt
 					state { id name type color position description team { id name key } }
 					assignee { id name displayName email avatarUrl active createdAt isMe }
+					delegate { id name displayName email }
 					labels { nodes { id name color parent { id name } } }
 					team { id name key description }` + fullProjectFields + `
 				}
@@ -166,7 +167,7 @@ func userFilter(userID string) map[string]interface{} {
 func buildIssueFilter(filters *core.IssueSearchFilters) map[string]interface{} {
 	filter := make(map[string]interface{})
 
-	for field, id := range map[string]string{"team": filters.TeamID, "project": filters.ProjectID, "cycle": filters.CycleID} {
+	for field, id := range map[string]string{"team": filters.TeamID, "project": filters.ProjectID, "cycle": filters.CycleID, "projectMilestone": filters.MilestoneID} {
 		if id != "" {
 			filter[field] = idFilter("eq", id)
 		}

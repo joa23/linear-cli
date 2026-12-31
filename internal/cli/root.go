@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/joa23/linear-cli/internal/token"
 	"github.com/joa23/linear-cli/internal/update"
 	"github.com/joa23/linear-cli/pkg/linear"
 	"github.com/spf13/cobra"
@@ -16,6 +15,9 @@ var (
 
 	// agentFlag is the global --agent flag: the stored agent login to use
 	agentFlag string
+
+	// workspaceFlag is the global --workspace flag: the stored workspace to use
+	workspaceFlag string
 
 	// Version is set via ldflags at build time
 	Version = "dev"
@@ -70,7 +72,8 @@ Setup:
   onboard                      Show setup status and quick reference
   auth login|logout|status     Manage authentication
   auth login --agent <name>    Store a login for an agent
-  auth list                    List stored agents
+  auth login --workspace <n>   Store a login for another workspace
+  auth list                    List stored agents and workspaces
 
 Issues (alias: i):
   i list                       List issues in your team
@@ -88,7 +91,7 @@ Issues (alias: i):
   i blocking <ID>              Show what this blocks
 
   Issue flags: -t team, -d description, -s state, -p priority (0-4),
-               -e estimate, -l labels, -c cycle, -P project, -a assignee,
+               -e estimate, -l labels, -c cycle, -P project, -m milestone, -a assignee,
                --delegate agent, --parent, --blocked-by, --depends-on, --attach, --due, --title
   Comment/Reply flags: -b body, --attach <file> (inline image embed)
 
@@ -97,8 +100,16 @@ Projects (alias: p):
   p get <ID>                   Get project details
   p create <name> [flags]      Create project
   p update <ID> [flags]        Update project
+  p comment <project> -b text  Add a comment; with --update, a status update
+  p comments|updates <project> List comments or status updates
+  p link <project> <url>       Add a link (also: links, unlink)
 
   Project flags: -t team, -d description, -s state, -l lead, -n name
+
+Milestones (alias: m) — steps of a project:
+  m list -P <project>          List milestones
+  m get|delete <name>          Show or delete a milestone
+  m create|update <name>       Flags: -d description, --target-date, -n name (update)
 
 Cycles (alias: c):
   c list [--team <KEY>]        List cycles
@@ -151,7 +162,8 @@ Skills:
 
 Configuration:
   Run 'linear init' to set a default team. Creates .linear.yaml.
-  Use --agent <name> or LINEAR_AGENT=<name> to act as a stored agent.`,
+  Use --agent <name> or LINEAR_AGENT=<name> to act as a stored agent.
+  Use --workspace <name> or LINEAR_WORKSPACE=<name> for another workspace.`,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -167,7 +179,10 @@ Configuration:
 	// Global flags
 	rootCmd.PersistentFlags().BoolVar(&verbose, "verbose", false, "Enable verbose output")
 	agentFlag = ""
-	rootCmd.PersistentFlags().Var((*agentName)(&agentFlag), "agent", "Act as this stored agent; 'none' for your own login (default: $LINEAR_AGENT, then .linear.yaml)")
+	rootCmd.PersistentFlags().Var((*loginName)(&agentFlag), "agent", "Act as this stored agent; 'none' for your own login (default: $LINEAR_AGENT, then .linear.yaml)")
+
+	workspaceFlag = ""
+	rootCmd.PersistentFlags().Var((*loginName)(&workspaceFlag), "workspace", "Use your login in this stored workspace; 'none' for the default one (default: $LINEAR_WORKSPACE, then .linear.yaml)")
 
 	// Log in after flags are parsed, so that --agent is known
 	rootCmd.PersistentPreRunE = func(cmd *cobra.Command, args []string) error {
@@ -194,6 +209,7 @@ Configuration:
 		// Resources
 		newIssuesCmd(),
 		newProjectsCmd(),
+		newMilestonesCmd(),
 		newCyclesCmd(),
 		newTeamsCmd(),
 		newUsersCmd(),
@@ -249,21 +265,16 @@ func needsLogin(cmd *cobra.Command) bool {
 	return true
 }
 
-// initializeClient creates the Linear client for the selected login: a stored
-// agent, or the user's own login when no agent is selected.
+// initializeClient creates the Linear client for the selected login
 func initializeClient() (*linear.Client, error) {
-	agent, err := selectedAgent(agentFlag)
+	selected, err := selectedLogin()
 	if err != nil {
 		return nil, err
 	}
-	if agent != "" {
-		return newAgentClient(agent)
-	}
-	return initializeClientWithTokenPath(token.GetDefaultTokenPath())
+	return selected.newClient()
 }
 
 // initializeClientWithTokenPath creates a Linear client from the given token path.
-// Extracted for testability — initializeClient delegates to this with the default path.
 func initializeClientWithTokenPath(tokenPath string) (*linear.Client, error) {
 	// Use the refresh-capable provider which automatically selects between
 	// static and refreshing token providers based on available credentials

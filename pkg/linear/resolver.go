@@ -4,6 +4,7 @@ import (
 	"github.com/joa23/linear-cli/pkg/linear/core"
 	"github.com/joa23/linear-cli/pkg/linear/guidance"
 	"github.com/joa23/linear-cli/pkg/linear/identifiers"
+	"github.com/joa23/linear-cli/pkg/linear/milestones"
 	"github.com/joa23/linear-cli/pkg/linear/projects"
 
 	"fmt"
@@ -512,6 +513,53 @@ func (r *Resolver) ResolveProject(nameOrID string, teamID string) (string, error
 	project := matches[0]
 	r.projects.set(cacheKey, project.ID)
 	return project.ID, nil
+}
+
+// ResolveMilestone finds the UUID of a project milestone by its full name. A UUID
+// is returned as it is. An empty project ID searches the whole workspace.
+func (r *Resolver) ResolveMilestone(nameOrID, projectID string) (string, error) {
+	if nameOrID == "" {
+		return "", &core.ValidationError{Field: "milestone", Message: "milestone cannot be empty"}
+	}
+	if identifiers.IsUUID(nameOrID) {
+		return nameOrID, nil
+	}
+	found, err := r.client.Milestones.Find(milestones.Query{ProjectID: projectID, Name: nameOrID})
+	if err != nil {
+		return "", err
+	}
+	var matches []core.ProjectMilestone
+	var similar, places []string
+	for _, milestone := range found {
+		similar = append(similar, milestone.Name)
+		if strings.EqualFold(milestone.Name, nameOrID) {
+			matches = append(matches, milestone)
+			if milestone.Project != nil {
+				places = append(places, fmt.Sprintf("%s (ID: %s)", milestone.Project.Name, milestone.ID))
+			}
+		}
+	}
+	switch len(matches) {
+	case 1:
+		return matches[0].ID, nil
+	case 0:
+		return "", &guidance.ErrorWithGuidance{
+			Operation: "Resolve milestone",
+			Reason:    fmt.Sprintf("milestone '%s' not found", nameOrID),
+			Guidance:  []string{"Use 'linear milestones list --project <project>' to see the milestones"},
+			Example:   fmt.Sprintf("Milestones with a similar name: %s", firstNonEmpty(strings.Join(similar, ", "), "none")),
+			OriginalErr: &core.NotFoundError{
+				ResourceType: "milestone",
+				ResourceID:   nameOrID,
+			},
+		}
+	default:
+		return "", &core.ValidationError{
+			Field:  "milestone",
+			Value:  nameOrID,
+			Reason: fmt.Sprintf("several milestones have this name; add --project or use the ID. Projects: %s", strings.Join(places, ", ")),
+		}
+	}
 }
 
 // ResolveLabel resolves a label name to a label UUID within a specific team

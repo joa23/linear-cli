@@ -254,12 +254,29 @@ An unknown agent name is an error. The CLI never falls back to your own login. W
 
 Agent settings, including the client secret, are in `~/.config/linear/config.yaml`. Only your user can read this file.
 
+### Several Workspaces
+
+Each workspace needs its own Linear app, because an app belongs to one workspace.
+
+```bash
+linear auth login --workspace personal             # Store a login; opens the browser
+linear issues list --team HOME --workspace personal
+export LINEAR_WORKSPACE=personal                   # For one terminal
+linear init --workspace personal                   # For one folder: writes "workspace: personal" to .linear.yaml
+linear issues list --workspace none                # Your default login
+```
+
+An unknown workspace name is an error. An agent has its own workspace, so select an agent or a workspace, not both.
+When a workspace is selected, `LINEAR_API_KEY`, `LINEAR_CLIENT_ID` and `LINEAR_CLIENT_SECRET` are ignored.
+
+Settings and logins are in `~/.config/linear`, or in `$XDG_CONFIG_HOME/linear` if you set that variable.
+
 ### Other Auth Commands
 
 ```bash
 linear auth status   # Check login status and auth mode
 linear auth logout   # Remove credentials
-linear auth list     # List stored agents (never shows secrets)
+linear auth list     # List stored agents and workspaces (never shows secrets)
 ```
 
 The status command shows your current auth mode:
@@ -706,6 +723,17 @@ linear projects update PROJECT-ID --state "In Progress"          # Status name
 linear projects list --status "In Progress,Paused"
 cat spec.md | linear projects update PROJECT-ID --content -      # The document (no limit)
 linear projects update PROJECT-ID --description "One line"       # Below the title, max 255
+linear projects comment "Q1 Release" --body "Design is ready"
+linear projects comment "Q1 Release" --update --health at-risk --body "Waiting for the API"
+linear projects updates "Q1 Release"               # Status updates (also: comments)
+linear projects link "Q1 Release" https://example.com/design --title "Design"
+linear projects links "Q1 Release"
+
+# Milestones of a project
+linear milestones list --project "Q1 Release"
+linear milestones create "Beta" --project "Q1 Release" --target-date 2026-08-01
+linear issues update ENG-123 --milestone Beta      # Or 'none'
+linear issues list --project "Q1 Release" --milestone Beta
 ```
 
 ### Documents

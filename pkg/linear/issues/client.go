@@ -70,16 +70,17 @@ linear_create_issue("Task title", "Description", teams[0].id)`)
 func buildCreateInput(input *core.IssueCreateInput) map[string]interface{} {
 	fields := map[string]interface{}{}
 	for field, value := range map[string]string{
-		"title":       input.Title,
-		"teamId":      input.TeamID,
-		"description": input.Description,
-		"stateId":     input.StateID,
-		"assigneeId":  input.AssigneeID,
-		"delegateId":  input.DelegateID,
-		"projectId":   input.ProjectID,
-		"parentId":    input.ParentID,
-		"cycleId":     input.CycleID,
-		"dueDate":     input.DueDate,
+		"title":              input.Title,
+		"teamId":             input.TeamID,
+		"description":        input.Description,
+		"stateId":            input.StateID,
+		"assigneeId":         input.AssigneeID,
+		"delegateId":         input.DelegateID,
+		"projectId":          input.ProjectID,
+		"projectMilestoneId": input.MilestoneID,
+		"parentId":           input.ParentID,
+		"cycleId":            input.CycleID,
+		"dueDate":            input.DueDate,
 	} {
 		if value != "" {
 			fields[field] = value
@@ -260,14 +261,15 @@ func buildUpdateInput(input core.UpdateIssueInput) map[string]interface{} {
 		}
 	}
 	for field, value := range map[string]*string{
-		"stateId":    input.StateID,
-		"assigneeId": input.AssigneeID,
-		"delegateId": input.DelegateID,
-		"projectId":  input.ProjectID,
-		"parentId":   input.ParentID,
-		"teamId":     input.TeamID,
-		"cycleId":    input.CycleID,
-		"dueDate":    input.DueDate,
+		"stateId":            input.StateID,
+		"assigneeId":         input.AssigneeID,
+		"delegateId":         input.DelegateID,
+		"projectId":          input.ProjectID,
+		"projectMilestoneId": input.MilestoneID,
+		"parentId":           input.ParentID,
+		"teamId":             input.TeamID,
+		"cycleId":            input.CycleID,
+		"dueDate":            input.DueDate,
 	} {
 		if value != nil {
 			fields[field] = nullIfEmpty(*value)

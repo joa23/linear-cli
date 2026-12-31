@@ -98,44 +98,92 @@ func (cc *Client) create(input map[string]interface{}) (*core.Comment, error) {
 	return &response.CommentCreate.Comment, nil
 }
 
+// CreateProjectComment adds a comment to a project
+func (cc *Client) CreateProjectComment(projectID, body string) (*core.Comment, error) {
+	if projectID == "" {
+		return nil, &core.ValidationError{Field: "projectID", Message: "projectID cannot be empty"}
+	}
+	if body == "" {
+		return nil, &core.ValidationError{Field: "body", Message: "body cannot be empty"}
+	}
+	comment, err := cc.create(map[string]interface{}{"projectId": projectID, "body": body})
+	if err != nil {
+		return nil, fmt.Errorf("failed to create project comment: %w", err)
+	}
+	return comment, nil
+}
+
+// commentPage is one part of a list of comments
+type commentPage struct {
+	Nodes    []core.Comment `json:"nodes"`
+	PageInfo core.PageInfo  `json:"pageInfo"`
+}
+
+const commentPageFields = ` nodes {` + commentFields + `} pageInfo { hasNextPage endCursor } `
+
 // GetIssueComments reads all comments of an issue
 func (cc *Client) GetIssueComments(issueID string) ([]core.Comment, error) {
 	if issueID == "" {
 		return nil, &core.ValidationError{Field: "issueID", Message: "issueID cannot be empty"}
 	}
 	const query = `
-		query GetIssueComments($issueId: String!, $after: String) {
-			issue(id: $issueId) {
-				comments(first: 100, after: $after) {
-					nodes {` + commentFields + `}
-					pageInfo { hasNextPage endCursor }
-				}
-			}
+		query GetIssueComments($id: String!, $after: String) {
+			issue(id: $id) { comments(first: 100, after: $after) {` + commentPageFields + `} }
 		}
 	`
-	variables := map[string]interface{}{"issueId": issueID}
-	comments := []core.Comment{}
-	for {
+	comments, err := allPages(func(after *string) (commentPage, error) {
 		var response struct {
 			Issue struct {
-				Comments struct {
-					Nodes    []core.Comment `json:"nodes"`
-					PageInfo struct {
-						HasNextPage bool   `json:"hasNextPage"`
-						EndCursor   string `json:"endCursor"`
-					} `json:"pageInfo"`
-				} `json:"comments"`
+				Comments commentPage `json:"comments"`
 			} `json:"issue"`
 		}
-		if err := cc.base.ExecuteRequest(query, variables, &response); err != nil {
-			return nil, fmt.Errorf("failed to get issue comments: %w", err)
+		err := cc.base.ExecuteRequest(query, map[string]interface{}{"id": issueID, "after": after}, &response)
+		return response.Issue.Comments, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to get issue comments: %w", err)
+	}
+	return comments, nil
+}
+
+// GetProjectComments reads all comments of a project. Linear's project has a
+// "comments" field too, but comments on the project itself are not in it.
+func (cc *Client) GetProjectComments(projectID string) ([]core.Comment, error) {
+	if projectID == "" {
+		return nil, &core.ValidationError{Field: "projectID", Message: "projectID cannot be empty"}
+	}
+	const query = `
+		query GetProjectComments($id: ID!, $after: String) {
+			comments(first: 100, after: $after, filter: { project: { id: { eq: $id } } }) {` + commentPageFields + `}
 		}
-		page := response.Issue.Comments
+	`
+	comments, err := allPages(func(after *string) (commentPage, error) {
+		var response struct {
+			Comments commentPage `json:"comments"`
+		}
+		err := cc.base.ExecuteRequest(query, map[string]interface{}{"id": projectID, "after": after}, &response)
+		return response.Comments, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to get project comments: %w", err)
+	}
+	return comments, nil
+}
+
+// allPages collects the comments of every page; read gets nil for the first one
+func allPages(read func(after *string) (commentPage, error)) ([]core.Comment, error) {
+	comments := []core.Comment{}
+	var after *string
+	for {
+		page, err := read(after)
+		if err != nil {
+			return nil, err
+		}
 		comments = append(comments, page.Nodes...)
 		if !page.PageInfo.HasNextPage {
 			return comments, nil
 		}
-		variables["after"] = page.PageInfo.EndCursor
+		after = &page.PageInfo.EndCursor
 	}
 }
 

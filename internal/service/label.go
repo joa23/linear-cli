@@ -45,13 +45,22 @@ func (s *LabelService) List(teamID string, verbosity format.Verbosity, outputTyp
 	// Text output
 	output := fmt.Sprintf("LABELS (%d)\n────────────────────────────────────────\n", len(labels))
 	for _, label := range labels {
-		output += fmt.Sprintf("  %-30s %s  %s\n", label.Name, label.Color, label.ID)
+		output += fmt.Sprintf("  %-30s %s  %s%s\n", label.Name, label.Color, label.ID, labelGroup(label))
 		if label.Description != "" {
 			output += fmt.Sprintf("    %s\n", label.Description)
 		}
 	}
 
 	return output, nil
+}
+
+// labelGroup names the group of a label. An issue can often have only one label
+// of a group.
+func labelGroup(label core.Label) string {
+	if label.Parent == nil {
+		return ""
+	}
+	return fmt.Sprintf("  (group: %s)", label.Parent.Name)
 }
 
 // errLabelMutationRequiresUser is returned when label mutations are attempted in agent mode

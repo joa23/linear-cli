@@ -266,3 +266,7 @@ func TestIssueService_Create_ReportsIdentifierNotDescription(t *testing.T) {
 		}
 	})
 }
+
+func (m *mockIssueClientForCreate) ResolveMilestoneIdentifier(nameOrID, projectID string) (string, error) {
+	return nameOrID + "@" + projectID, nil
+}

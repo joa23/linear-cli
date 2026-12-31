@@ -22,6 +22,7 @@ const (
 		creator { id name email }
 		labels { nodes { id name color parent { id name } } }
 		cycle { id number name }
+		projectMilestone { id name }
 	`
 
 	// issueFields are the fields that lists and changes return

@@ -74,6 +74,10 @@ func TestUpdate_ResolvesNames(t *testing.T) {
 			core.UpdateIssueInput{Title: str("T"), Description: str("D"), Priority: &priority, DueDate: str("2027-01-01"), ParentID: str("CEN-9")}},
 		{"none clears", nil, UpdateIssueInput{ProjectID: str("none"), CycleID: str("None"), ParentID: str("none"), DueDate: str("none")},
 			core.UpdateIssueInput{ProjectID: str(""), CycleID: str(""), ParentID: str(""), DueDate: str("")}},
+		{"no labels", []string{"old"}, UpdateIssueInput{LabelIDs: []string{"none"}}, core.UpdateIssueInput{LabelIDs: []string{}}},
+		{"milestone of the new project", nil, UpdateIssueInput{ProjectID: str("P"), MilestoneID: str("Beta")},
+			core.UpdateIssueInput{ProjectID: str("P@CEN-id"), MilestoneID: str("Beta@P@CEN-id")}},
+		{"clear milestone", nil, UpdateIssueInput{MilestoneID: str("none")}, core.UpdateIssueInput{MilestoneID: str("")}},
 		{"state", nil, UpdateIssueInput{StateID: str("done")}, core.UpdateIssueInput{StateID: str("done-id")}},
 		{"project in the issue's team", nil, UpdateIssueInput{ProjectID: str("p")}, core.UpdateIssueInput{ProjectID: str("p@CEN-id")}},
 		{"cycle in the issue's team", nil, UpdateIssueInput{CycleID: str("65")}, core.UpdateIssueInput{CycleID: str("65@CEN-id")}},
@@ -121,6 +125,18 @@ func TestUpdate_UnknownState(t *testing.T) {
 	client := newUpdateClient(t)
 	_, err := NewIssueService(client, format.New()).Update("CEN-1", &UpdateIssueInput{StateID: str("Nope")})
 	if err == nil || !strings.Contains(err.Error(), "Nope") {
+		t.Errorf("error = %v", err)
+	}
+}
+
+func (m *updateClient) ResolveMilestoneIdentifier(nameOrID, projectID string) (string, error) {
+	return nameOrID + "@" + projectID, nil
+}
+
+func TestUpdate_MilestoneNeedsAProject(t *testing.T) {
+	client := newUpdateClient(t)
+	_, err := NewIssueService(client, format.New()).Update("CEN-1", &UpdateIssueInput{MilestoneID: str("Beta")})
+	if err == nil || !strings.Contains(err.Error(), "add --project") {
 		t.Errorf("error = %v", err)
 	}
 }

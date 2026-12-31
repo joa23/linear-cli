@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/joa23/linear-cli/internal/config"
@@ -14,45 +13,6 @@ import (
 	"github.com/joa23/linear-cli/pkg/linear/core"
 	"github.com/spf13/cobra"
 )
-
-// agentEnvVar selects a stored agent for all commands in one terminal
-const agentEnvVar = "LINEAR_AGENT"
-
-// agentName is the value of --agent. An empty name is an error: it comes from
-// an unset shell variable, and must not select another login.
-type agentName string
-
-func (n *agentName) String() string { return string(*n) }
-func (n *agentName) Type() string   { return "name" }
-func (n *agentName) Set(name string) error {
-	if name == "" {
-		return fmt.Errorf("the name is empty; use '%s' for your own login", config.NoAgent)
-	}
-	*n = agentName(name)
-	return nil
-}
-
-// selectedAgent returns the name of the agent to act as, or "" for the user's
-// own login. The flag wins over the environment, which wins over .linear.yaml.
-func selectedAgent(flag string) (string, error) {
-	name := flag
-	if name == "" {
-		name = os.Getenv(agentEnvVar)
-	}
-	if name == "" {
-		project, err := LoadProjectConfig()
-		if err != nil {
-			return "", fmt.Errorf("failed to read %s: %w", configFileName, err)
-		}
-		if project != nil {
-			name = project.Agent
-		}
-	}
-	if name == config.NoAgent {
-		return "", nil
-	}
-	return name, nil
-}
 
 // newAgentClient creates a client for a stored agent
 func newAgentClient(name string) (*linear.Client, error) {
@@ -206,23 +166,23 @@ func printAgentStatus(name string) error {
 	return nil
 }
 
-func newAgentListCmd() *cobra.Command {
+func newAuthListCmd() *cobra.Command {
 	var outputType string
 	cmd := &cobra.Command{
 		Use:   "list",
-		Short: "List stored agents",
-		Long:  "List the agents stored on this computer and show which one is selected. Never shows secrets.",
+		Short: "List stored agents and workspaces",
+		Long:  "List the agents and workspaces stored on this computer, and mark the selected one. Never shows secrets.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := config.NewManager("").Load()
 			if err != nil {
 				return fmt.Errorf("failed to load config: %w", err)
 			}
-			selected, err := selectedAgent(agentFlag)
+			selected, err := selectedLogin()
 			if err != nil {
 				return err
 			}
-			out, err := renderAgentList(cfg, selected, outputType == "json")
+			out, err := renderLogins(cfg, selected, outputType == "json")
 			if err != nil {
 				return err
 			}
@@ -234,30 +194,40 @@ func newAgentListCmd() *cobra.Command {
 	return cmd
 }
 
-func renderAgentList(cfg *config.Config, selected string, asJSON bool) (string, error) {
-	type row struct {
-		Name     string `json:"name"`
-		Owner    string `json:"owner"`
-		Selected bool   `json:"selected"`
-	}
-	rows := make([]row, 0, len(cfg.Agents))
+// storedLogin is one line of 'auth list'
+type storedLogin struct {
+	Kind     string `json:"kind"` // agent or workspace
+	Name     string `json:"name"`
+	Owner    string `json:"owner,omitempty"` // of an agent
+	Selected bool   `json:"selected"`
+}
+
+func renderLogins(cfg *config.Config, selected login, asJSON bool) (string, error) {
+	logins := make([]storedLogin, 0, len(cfg.Agents)+len(cfg.Workspaces))
 	for _, name := range cfg.AgentNames() {
-		rows = append(rows, row{name, cfg.Agents[name].Owner, name == selected})
+		logins = append(logins, storedLogin{"agent", name, cfg.Agents[name].Owner, name == selected.agent})
+	}
+	for _, name := range cfg.WorkspaceNames() {
+		logins = append(logins, storedLogin{"workspace", name, "", name == selected.workspace})
 	}
 	if asJSON {
-		data, err := json.MarshalIndent(rows, "", "  ")
+		data, err := json.MarshalIndent(logins, "", "  ")
 		return string(data), err
 	}
-	if len(rows) == 0 {
-		return "No agents stored. Add one with 'linear auth login --agent <name>'.", nil
+	if len(logins) == 0 {
+		return "No agents or workspaces stored. Add one with 'linear auth login --agent <name>' or '--workspace <name>'.", nil
 	}
-	lines := []string{"AGENTS"}
-	for _, r := range rows {
+	lines := []string{"STORED LOGINS"}
+	for _, stored := range logins {
 		mark := " "
-		if r.Selected {
+		if stored.Selected {
 			mark = "*"
 		}
-		lines = append(lines, fmt.Sprintf("%s %s (owner: %s)", mark, r.Name, r.Owner))
+		text := fmt.Sprintf("%s %s %s", mark, stored.Kind, stored.Name)
+		if stored.Owner != "" {
+			text += fmt.Sprintf(" (owner: %s)", stored.Owner)
+		}
+		lines = append(lines, text)
 	}
 	return strings.Join(lines, "\n"), nil
 }

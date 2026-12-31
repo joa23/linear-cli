@@ -225,6 +225,9 @@ type Issue struct {
 	CanceledAt  *string                `json:"canceledAt,omitempty"`
 	URL         string                 `json:"url"`
 
+	// ProjectMilestone is the step of the project that the issue belongs to
+	ProjectMilestone *ProjectMilestone `json:"projectMilestone,omitempty"`
+
 	// Attachment support
 	AttachmentCount int                   `json:"attachmentCount"` // Total number of attachments
 	HasAttachments  bool                  `json:"hasAttachments"`  // Computed: AttachmentCount > 0
@@ -464,6 +467,36 @@ func (p *Project) StatusName() string {
 	return p.State
 }
 
+// ProjectMilestone is a step of a project
+type ProjectMilestone struct {
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	TargetDate  *string  `json:"targetDate"`
+	Status      string   `json:"status"`   // unstarted, next, overdue or done
+	Progress    float64  `json:"progress"` // 0 to 1
+	Project     *Project `json:"project,omitempty"`
+}
+
+// ProjectLink is a link in a project's resources
+type ProjectLink struct {
+	ID        string `json:"id"`
+	URL       string `json:"url"`
+	Label     string `json:"label"`
+	CreatedAt string `json:"createdAt"`
+	Creator   *User  `json:"creator"`
+}
+
+// ProjectUpdate is a status update of a project
+type ProjectUpdate struct {
+	ID        string `json:"id"`
+	Body      string `json:"body"`
+	Health    string `json:"health"` // onTrack, atRisk or offTrack
+	URL       string `json:"url"`
+	CreatedAt string `json:"createdAt"`
+	User      *User  `json:"user"`
+}
+
 // IssueConnection represents the GraphQL connection for issues
 type IssueConnection struct {
 	Nodes []ProjectIssue `json:"nodes"`
@@ -679,6 +712,7 @@ type IssueCreateInput struct {
 	ParentID    string
 	Priority    *int
 	ProjectID   string
+	MilestoneID string // Milestone of the project
 	StateID     string
 }
 
@@ -687,17 +721,18 @@ type IssueCreateInput struct {
 type UpdateIssueInput struct {
 	Title       *string  `json:"title,omitempty"`
 	Description *string  `json:"description,omitempty"`
-	Priority    *int     `json:"priority,omitempty"`   // 0 = No priority, 1 = Urgent, 2 = High, 3 = Medium, 4 = Low
-	Estimate    *float64 `json:"estimate,omitempty"`   // Story points estimate
-	DueDate     *string  `json:"dueDate,omitempty"`    // ISO 8601 date format
-	StateID     *string  `json:"stateId,omitempty"`    // Workflow state ID
-	AssigneeID  *string  `json:"assigneeId,omitempty"` // User ID to assign to (for human users)
-	DelegateID  *string  `json:"delegateId,omitempty"` // Application ID to delegate to (for OAuth apps)
-	ProjectID   *string  `json:"projectId,omitempty"`  // Project ID to move issue to
-	ParentID    *string  `json:"parentId,omitempty"`   // Parent issue ID for sub-issues
-	TeamID      *string  `json:"teamId,omitempty"`     // Team ID to move issue to
-	CycleID     *string  `json:"cycleId,omitempty"`    // Cycle ID to move issue to
-	LabelIDs    []string `json:"labelIds,omitempty"`   // Label IDs to apply
+	Priority    *int     `json:"priority,omitempty"`           // 0 = No priority, 1 = Urgent, 2 = High, 3 = Medium, 4 = Low
+	Estimate    *float64 `json:"estimate,omitempty"`           // Story points estimate
+	DueDate     *string  `json:"dueDate,omitempty"`            // ISO 8601 date format
+	StateID     *string  `json:"stateId,omitempty"`            // Workflow state ID
+	AssigneeID  *string  `json:"assigneeId,omitempty"`         // User ID to assign to (for human users)
+	DelegateID  *string  `json:"delegateId,omitempty"`         // Application ID to delegate to (for OAuth apps)
+	ProjectID   *string  `json:"projectId,omitempty"`          // Project ID to move issue to
+	MilestoneID *string  `json:"projectMilestoneId,omitempty"` // Milestone of the project
+	ParentID    *string  `json:"parentId,omitempty"`           // Parent issue ID for sub-issues
+	TeamID      *string  `json:"teamId,omitempty"`             // Team ID to move issue to
+	CycleID     *string  `json:"cycleId,omitempty"`            // Cycle ID to move issue to
+	LabelIDs    []string `json:"labelIds,omitempty"`           // Label IDs to apply
 }
 
 // IssueFilter represents filter options for listing issues
@@ -748,6 +783,9 @@ type IssueWithDetails struct {
 	Labels      []Label                 `json:"labels"`
 	Project     *Project                `json:"project,omitempty"`
 	Team        Team                    `json:"team"`
+	Delegate    *User                   `json:"delegate,omitempty"`
+	Estimate    *float64                `json:"estimate,omitempty"`
+	DueDate     *string                 `json:"dueDate,omitempty"`
 	Metadata    *map[string]interface{} `json:"metadata,omitempty"`
 }
 
@@ -819,6 +857,9 @@ type IssueSearchFilters struct {
 
 	// Project filter
 	ProjectID string `json:"projectId,omitempty"`
+
+	// Milestone filter: the ID of a project milestone
+	MilestoneID string `json:"milestoneId,omitempty"`
 
 	// Identifier filter (e.g., "CEN-123")
 	Identifier string `json:"identifier,omitempty"`

@@ -49,7 +49,7 @@ team: CEN
 project: my-project  # optional — used when --project flag is omitted
 ```
 
-When set, commands with `--project` (`issues list`, `issues create`, `issues update`, `search`, `deps`, `documents create`) will use this default. Explicit `--project` flags always override it.
+When set, commands with `--project` (`issues list`, `issues create`, `search`, `deps`, `documents create`, `milestones`) will use this default. `issues update` never does, because that would move the issue. Explicit `--project` flags always override it.
 
 ### Authentication Modes
 
@@ -62,6 +62,10 @@ An issue has an assignee (a person who owns it) and a delegate (an agent who wor
 **Several agents on one computer:** `linear auth login --agent builder` stores a login.
 Select it with `--agent builder`, `LINEAR_AGENT=builder`, or `agent: builder` in `.linear.yaml`
 (this order). `--agent none` selects your own login. An unknown name is an error, never a fallback.
+
+**Several workspaces:** `linear auth login --workspace work` stores your login in another workspace.
+Select it with `--workspace work`, `LINEAR_WORKSPACE=work`, or `workspace: work` in `.linear.yaml`.
+An agent has its own workspace, so select an agent or a workspace, not both.
 
 **Update notice:** once a day the CLI prints a notice on stderr if a newer release exists.
 `LINEAR_NO_UPDATE_CHECK=1` turns it off.
@@ -121,7 +125,8 @@ linear issues get CEN-123 --format minimal --output json
 **All commands with --output support:**
 - `issues list`, `issues get`, `issues comments`
 - `cycles list`, `cycles get`, `cycles analyze`
-- `projects list`, `projects get`
+- `projects list`, `projects get`, `projects links`, `projects updates`, `projects comments`
+- `milestones list`, `milestones get`, `milestones create`, `milestones update`
 - `teams list`, `teams get`, `teams labels`, `teams states`
 - `users list`, `users get`, `users me`
 - `search` (all search operations)
@@ -166,6 +171,15 @@ linear cycles list --team CEN --format full
 
 # List only active cycles
 linear cycles list --active
+```
+
+#### Projects
+```bash
+linear milestones create "Beta" --project "Q3 Launch" --target-date 2026-08-01
+linear issues update CEN-123 --milestone Beta
+linear projects comment "Q3 Launch" --update --health at-risk --body "Waiting for the API"
+linear projects updates "Q3 Launch" --limit 1
+linear projects link "Q3 Launch" https://example.com/design --title "Design"
 ```
 
 #### Creating Issues
