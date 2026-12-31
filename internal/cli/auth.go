@@ -10,10 +10,10 @@ import (
 	"strings"
 
 	"github.com/joa23/linear-cli/internal/config"
-	"github.com/joa23/linear-cli/pkg/linear"
-	"github.com/joa23/linear-cli/pkg/linear/core"
 	"github.com/joa23/linear-cli/internal/oauth"
 	"github.com/joa23/linear-cli/internal/token"
+	"github.com/joa23/linear-cli/pkg/linear"
+	"github.com/joa23/linear-cli/pkg/linear/core"
 	"github.com/spf13/cobra"
 )
 
@@ -28,6 +28,7 @@ func newAuthCmd() *cobra.Command {
 		newLoginCmd(),
 		newLogoutCmd(),
 		newStatusCmd(),
+		newAuthListCmd(),
 	)
 
 	return authCmd
@@ -40,12 +41,41 @@ func newLoginCmd() *cobra.Command {
 		Long: `Authenticate with Linear using OAuth2. Opens your browser for authorization.
 
 You'll choose an authentication mode:
-  - User mode:  --assignee me assigns to your personal account
-  - Agent mode: --assignee me assigns to the OAuth app (delegate)
+  - User mode:  --assignee me means you
+  - Agent mode: --delegate me means the agent
+
+To store a login for a named agent, add --agent. This needs no browser: it asks
+for the client ID and secret of a Linear app that has client credentials tokens
+turned on, and for the person who owns the agent's issues. Repeat it for as many
+agents as you want.
+
+To use several Linear workspaces, add --workspace. Each one needs its own Linear
+app, because an app belongs to one workspace.
 
 Run 'linear auth status' to check your current mode.`,
+		Example: `  # Your own login
+  linear auth login
+
+  # Store an agent, then use it
+  linear auth login --agent builder
+  linear issues list --delegate me --agent builder
+
+  # Store a second workspace, then use it
+  linear auth login --workspace personal
+  linear issues list --team HOME --workspace personal`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return handleLogin()
+			selected, err := selectedLogin()
+			if err != nil {
+				return err
+			}
+			switch {
+			case selected.agent != "":
+				return loginAgent(selected.agent, bufio.NewReader(os.Stdin), verifyAgentLogin)
+			case selected.workspace != "":
+				return loginWorkspace(selected.workspace, authorizeWorkspace)
+			default:
+				return handleLogin()
+			}
 		},
 	}
 }
@@ -56,7 +86,18 @@ func newLogoutCmd() *cobra.Command {
 		Short: "Log out from Linear",
 		Long:  "Remove stored Linear credentials from your system.",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return handleLogout()
+			selected, err := selectedLogin()
+			if err != nil {
+				return err
+			}
+			switch {
+			case selected.agent != "":
+				return logoutAgent(selected.agent)
+			case selected.workspace != "":
+				return logoutWorkspace(selected.workspace)
+			default:
+				return handleLogout()
+			}
 		},
 	}
 }
@@ -67,98 +108,43 @@ func newStatusCmd() *cobra.Command {
 		Short: "Check Linear authentication status",
 		Long: `Display your current Linear authentication status and user information.
 
-Shows your auth mode which determines how --assignee me behaves:
-  - User mode:  assigns to your personal account
-  - Agent mode: assigns to the OAuth app (delegate)`,
+Shows your auth mode, which determines what 'me' means:
+  - User mode:  --assignee me means you
+  - Agent mode: --delegate me means the agent`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return handleStatus()
+			selected, err := selectedLogin()
+			if err != nil {
+				return err
+			}
+			switch {
+			case selected.agent != "":
+				return printAgentStatus(selected.agent)
+			case selected.workspace != "":
+				return printWorkspaceStatus(selected.workspace)
+			default:
+				return handleStatus()
+			}
 		},
 	}
 }
 
+// handleLogin logs in through the browser and stores the token
 func handleLogin() error {
 	fmt.Println("\nWelcome to Linear CLI!")
 
-	// Step 1: Ask auth mode
 	authMode, err := promptAuthMode()
 	if err != nil {
 		return err
 	}
-
-	// Step 2: Load or prompt for credentials
-	cfgManager := config.NewManager("")
-	cfg, err := cfgManager.Load()
+	app, err := loginApp(config.NewManager(""))
 	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
+		return err
 	}
-
-	clientID := cfg.Linear.ClientID
-	clientSecret := cfg.Linear.ClientSecret
-	port := cfg.Linear.Port
-
-	// Also check environment variables
-	if clientID == "" {
-		clientID = os.Getenv("LINEAR_CLIENT_ID")
-	}
-	if clientSecret == "" {
-		clientSecret = os.Getenv("LINEAR_CLIENT_SECRET")
-	}
-
-	// If credentials missing, prompt for them
-	if clientID == "" || clientSecret == "" || port == 0 {
-		clientID, clientSecret, port, err = promptCredentials()
-		if err != nil {
-			return err
-		}
-
-		// Ask to save credentials
-		if promptConfirmation(fmt.Sprintf("\nSave credentials to %s?", cfgManager.GetConfigPath())) {
-			cfg.Linear.ClientID = clientID
-			cfg.Linear.ClientSecret = clientSecret
-			cfg.Linear.Port = port
-			if err := cfgManager.Save(cfg); err != nil {
-				fmt.Printf("Warning: Could not save config: %v\n", err)
-			} else {
-				fmt.Printf("Credentials saved to %s\n", cfgManager.GetConfigPath())
-			}
-		}
-	}
-
-	// Step 3: Run OAuth flow
-	oauthHandler := oauth.NewHandlerWithClient(clientID, clientSecret, core.GetSharedHTTPClient())
-	state := oauth.GenerateState()
-
-	// Use specified port (must match OAuth app configuration)
-	portStr := fmt.Sprintf("%d", port)
-	redirectURI := fmt.Sprintf("http://localhost:%s/oauth-callback", portStr)
-
-	var authURL string
-	if authMode == "user" {
-		authURL = oauthHandler.GetAuthorizationURL(redirectURI, state)
-	} else {
-		authURL = oauthHandler.GetAppAuthorizationURL(redirectURI, state)
-	}
-
-	fmt.Println("\nOpening browser for Linear authentication...")
-	fmt.Printf("If browser doesn't open, visit: %s\n", authURL)
-
-	// Open browser
-	openBrowser(authURL)
-
-	// Handle OAuth callback and get full token response
-	tokenResponse, err := oauthHandler.HandleCallbackWithFullResponse(portStr, state)
+	tokenData, err := authorize(app, authMode)
 	if err != nil {
-		if strings.Contains(err.Error(), "address already in use") {
-			return fmt.Errorf("port %d is already in use.\n\nTo fix this:\n  1. Find the process using port %d: lsof -i :%d\n  2. Kill it, or wait and try again\n  3. Or use a different port: linear auth login --port <PORT>", port, port, port)
-		}
-		return fmt.Errorf("OAuth callback failed: %w", err)
+		return err
 	}
-
-	// Convert to structured format and save with auth mode
-	tokenData := tokenResponse.ToTokenData()
-	tokenData.AuthMode = authMode // Store "user" or "agent" for correct "me" resolution
-	tokenStorage := token.NewStorage(token.GetDefaultTokenPath())
-	if err := tokenStorage.SaveTokenData(tokenData); err != nil {
+	if err := token.NewStorage(token.GetDefaultTokenPath()).SaveTokenData(tokenData); err != nil {
 		return fmt.Errorf("failed to save token: %w", err)
 	}
 
@@ -167,13 +153,83 @@ func handleLogin() error {
 	if tokenData.RefreshToken != "" {
 		fmt.Println("✓ Token will be automatically refreshed before expiration")
 	}
+	printWorkspace(linear.NewClient(tokenData.AccessToken))
+	return nil
+}
 
-	// Extract access token for showing teams
-	accessToken := tokenData.AccessToken
+// authorizeWorkspace asks for access to a workspace in the browser
+func authorizeWorkspace(app config.LinearConfig) (*token.TokenData, error) {
+	authMode, err := promptAuthMode()
+	if err != nil {
+		return nil, err
+	}
+	tokenData, err := authorize(app, authMode)
+	if err != nil {
+		return nil, err
+	}
+	printWorkspace(linear.NewClient(tokenData.AccessToken))
+	return tokenData, nil
+}
 
-	// Show available teams
+// loginApp returns the Linear app to log in with: from the config file, then
+// the environment, then the user
+func loginApp(manager *config.Manager) (config.LinearConfig, error) {
+	cfg, err := manager.Load()
+	if err != nil {
+		return config.LinearConfig{}, fmt.Errorf("failed to load config: %w", err)
+	}
+	app := cfg.Linear
+	app.ClientID = firstNonEmpty(app.ClientID, os.Getenv("LINEAR_CLIENT_ID"))
+	app.ClientSecret = firstNonEmpty(app.ClientSecret, os.Getenv("LINEAR_CLIENT_SECRET"))
+	if app.ClientID != "" && app.ClientSecret != "" && app.Port != 0 {
+		return app, nil
+	}
+
+	app.ClientID, app.ClientSecret, app.Port, err = promptCredentials()
+	if err != nil {
+		return app, err
+	}
+	if promptConfirmation(fmt.Sprintf("\nSave credentials to %s?", manager.GetConfigPath())) {
+		cfg.Linear = app
+		if err := manager.Save(cfg); err != nil {
+			fmt.Printf("Warning: Could not save config: %v\n", err)
+		} else {
+			fmt.Printf("Credentials saved to %s\n", manager.GetConfigPath())
+		}
+	}
+	return app, nil
+}
+
+// authorize asks for access in the browser and waits for Linear's answer
+func authorize(app config.LinearConfig, authMode string) (*token.TokenData, error) {
+	handler := oauth.NewHandlerWithClient(app.ClientID, app.ClientSecret, core.GetSharedHTTPClient())
+	state := oauth.GenerateState()
+	port := strconv.Itoa(app.Port) // must match the port in the Linear app
+	redirectURI := fmt.Sprintf("http://localhost:%s/oauth-callback", port)
+
+	authURL := handler.GetAppAuthorizationURL(redirectURI, state)
+	if authMode == "user" {
+		authURL = handler.GetAuthorizationURL(redirectURI, state)
+	}
+	fmt.Println("\nOpening browser for Linear authentication...")
+	fmt.Printf("If browser doesn't open, visit: %s\n", authURL)
+	openBrowser(authURL)
+
+	response, err := handler.HandleCallback(port, state)
+	if err != nil {
+		if strings.Contains(err.Error(), "address already in use") {
+			return nil, fmt.Errorf("port %s is already in use.\n\nTo fix this:\n  1. Find the process using port %s: lsof -i :%s\n  2. Kill it, or wait and try again\n  3. Or change the port in %s", port, port, port, config.NewManager("").GetConfigPath())
+		}
+		return nil, fmt.Errorf("OAuth callback failed: %w", err)
+	}
+	data := response.ToTokenData()
+	data.AuthMode = authMode // decides what "me" means
+	return data, nil
+}
+
+// printWorkspace shows the teams and the user that the new login can see
+func printWorkspace(client *linear.Client) {
 	fmt.Println("\nAvailable teams:")
-	client := linear.NewClient(accessToken)
 	if teams, err := client.GetTeams(); err == nil {
 		for _, team := range teams {
 			fmt.Printf("  - %s (ID: %s, Key: %s)\n", team.Name, team.ID, team.Key)
@@ -182,13 +238,9 @@ func handleLogin() error {
 	} else {
 		fmt.Printf("Warning: Could not fetch teams: %v\n", err)
 	}
-
-	// Show user info
 	if viewer, err := client.GetViewer(); err == nil {
 		fmt.Printf("\nLogged in as: %s (%s)\n", viewer.Name, viewer.Email)
 	}
-
-	return nil
 }
 
 // promptAuthMode asks the user to choose between user and agent authentication
@@ -360,9 +412,9 @@ func handleStatus() error {
 		if tokenSource == "file" {
 			switch authMode {
 			case "agent":
-				fmt.Println("Mode: Agent (--assignee me uses delegate)")
+				fmt.Println("Mode: Agent (--delegate me means this agent)")
 			case "user":
-				fmt.Println("Mode: User (--assignee me uses assignee)")
+				fmt.Println("Mode: User (--assignee me means you)")
 			default:
 				fmt.Println("\n⚠️  Auth mode not set. Run 'linear auth login' to configure.")
 			}

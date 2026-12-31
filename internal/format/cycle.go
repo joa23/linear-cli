@@ -7,153 +7,6 @@ import (
 	"github.com/joa23/linear-cli/pkg/linear/cycles"
 )
 
-// Cycle formats a single cycle
-func (f *Formatter) Cycle(cycle *core.Cycle, fmt Format) string {
-	if cycle == nil {
-		return ""
-	}
-
-	switch fmt {
-	case Minimal:
-		return f.cycleMinimal(cycle)
-	case Compact:
-		return f.cycleCompact(cycle)
-	case Full:
-		return f.cycleFull(cycle)
-	default:
-		return f.cycleCompact(cycle)
-	}
-}
-
-// CycleList formats a list of cycles with optional pagination
-func (f *Formatter) CycleList(cycles []core.Cycle, fmt Format, page *Pagination) string {
-	if len(cycles) == 0 {
-		return "No cycles found."
-	}
-
-	var b strings.Builder
-
-	// Header
-	b.WriteString(fmtSprintf("CYCLES (%d)\n", len(cycles)))
-	b.WriteString(line(40))
-	b.WriteString("\n")
-
-	// Format each cycle
-	for _, cycle := range cycles {
-		b.WriteString(f.Cycle(&cycle, fmt))
-		b.WriteString("\n")
-	}
-
-	// Pagination footer
-	if page != nil && page.HasNextPage && page.EndCursor != "" {
-		b.WriteString(line(40))
-		b.WriteString("\n")
-		b.WriteString(fmtSprintf("Next: cursor=%s\n", page.EndCursor))
-	}
-
-	return b.String()
-}
-
-func (f *Formatter) cycleMinimal(cycle *core.Cycle) string {
-	// Format: Cycle 67 [Active] (Jan 15 - Jan 28)
-	status := cycleStatus(cycle)
-	return fmtSprintf("Cycle %d [%s] (%s - %s)",
-		cycle.Number, status, formatDate(cycle.StartsAt), formatDate(cycle.EndsAt))
-}
-
-func (f *Formatter) cycleCompact(cycle *core.Cycle) string {
-	var b strings.Builder
-
-	// Line 1: Cycle name/number and status
-	status := cycleStatus(cycle)
-	if cycle.Name != "" {
-		b.WriteString(fmtSprintf("Cycle %d: %s [%s]\n", cycle.Number, cycle.Name, status))
-	} else {
-		b.WriteString(fmtSprintf("Cycle %d [%s]\n", cycle.Number, status))
-	}
-
-	// Line 2: Date range and progress
-	b.WriteString(fmtSprintf("  %s - %s | Progress: %.0f%%\n",
-		formatDate(cycle.StartsAt), formatDate(cycle.EndsAt), cycle.Progress*100))
-
-	// Line 3: Team if available
-	if cycle.Team != nil {
-		b.WriteString(fmtSprintf("  Team: %s\n", cycle.Team.Name))
-	}
-
-	return b.String()
-}
-
-func (f *Formatter) cycleFull(cycle *core.Cycle) string {
-	var b strings.Builder
-
-	// Header
-	if cycle.Name != "" {
-		b.WriteString(fmtSprintf("Cycle %d: %s\n", cycle.Number, cycle.Name))
-	} else {
-		b.WriteString(fmtSprintf("Cycle %d\n", cycle.Number))
-	}
-	b.WriteString(line(60))
-	b.WriteString("\n")
-
-	// Status and dates
-	b.WriteString(fmtSprintf("Status: %s\n", cycleStatus(cycle)))
-	b.WriteString(fmtSprintf("Starts: %s\n", formatDate(cycle.StartsAt)))
-	b.WriteString(fmtSprintf("Ends: %s\n", formatDate(cycle.EndsAt)))
-	b.WriteString(fmtSprintf("Progress: %.1f%%\n", cycle.Progress*100))
-
-	if cycle.Team != nil {
-		b.WriteString(fmtSprintf("Team: %s (%s)\n", cycle.Team.Name, cycle.Team.Key))
-	}
-
-	// Description if present
-	if cycle.Description != "" {
-		b.WriteString("\nDESCRIPTION\n")
-		b.WriteString(line(40))
-		b.WriteString("\n")
-		b.WriteString(cycle.Description)
-		b.WriteString("\n")
-	}
-
-	// History data if available
-	if len(cycle.ScopeHistory) > 0 || len(cycle.CompletedScopeHistory) > 0 {
-		b.WriteString("\nMETRICS\n")
-		b.WriteString(line(40))
-		b.WriteString("\n")
-
-		if len(cycle.ScopeHistory) > 0 {
-			latest := cycle.ScopeHistory[len(cycle.ScopeHistory)-1]
-			b.WriteString(fmtSprintf("  Current Scope: %d points\n", latest))
-		}
-
-		if len(cycle.CompletedScopeHistory) > 0 {
-			latest := cycle.CompletedScopeHistory[len(cycle.CompletedScopeHistory)-1]
-			b.WriteString(fmtSprintf("  Completed: %d points\n", latest))
-		}
-
-		if len(cycle.InProgressScopeHistory) > 0 {
-			latest := cycle.InProgressScopeHistory[len(cycle.InProgressScopeHistory)-1]
-			b.WriteString(fmtSprintf("  In Progress: %d points\n", latest))
-		}
-
-		if len(cycle.IssueCountHistory) > 0 {
-			latest := cycle.IssueCountHistory[len(cycle.IssueCountHistory)-1]
-			b.WriteString(fmtSprintf("  Issue Count: %d\n", latest))
-		}
-
-		if len(cycle.CompletedIssueCountHistory) > 0 {
-			latest := cycle.CompletedIssueCountHistory[len(cycle.CompletedIssueCountHistory)-1]
-			b.WriteString(fmtSprintf("  Completed Issues: %d\n", latest))
-		}
-	}
-
-	// Timestamps
-	b.WriteString(fmtSprintf("\nCreated: %s\n", formatDateTime(cycle.CreatedAt)))
-	b.WriteString(fmtSprintf("Updated: %s\n", formatDateTime(cycle.UpdatedAt)))
-
-	return b.String()
-}
-
 // cycleStatus returns a human-readable status for a cycle
 func cycleStatus(cycle *core.Cycle) string {
 	switch {
@@ -172,7 +25,74 @@ func cycleStatus(cycle *core.Cycle) string {
 	}
 }
 
-// CycleAnalysis formats cycle analytics data
+// CycleAnalysisDTO is the JSON form of a cycle analysis. Points per cycle are
+// "velocity"; the recommendation is how many points to plan.
+type CycleAnalysisDTO struct {
+	Team                 string             `json:"team"`
+	Assignee             string             `json:"assignee,omitempty"`
+	CyclesAnalyzed       int                `json:"cyclesAnalyzed"`
+	AvgVelocity          float64            `json:"avgVelocity"`
+	MedianVelocity       float64            `json:"medianVelocity"`
+	VelocityStdDev       float64            `json:"velocityStdDev"`
+	AvgCompletionRate    float64            `json:"avgCompletionRate"`
+	AvgScopeCreepPercent float64            `json:"avgScopeCreepPercent"`
+	AvgThroughput        float64            `json:"avgThroughput"`
+	Recommendation       *RecommendationDTO `json:"recommendation,omitempty"`
+	Cycles               []CycleMetricsDTO  `json:"cycles"`
+}
+
+// RecommendationDTO holds planned points for three levels of caution
+type RecommendationDTO struct {
+	Conservative float64 `json:"conservative"`
+	Target       float64 `json:"target"`
+	Optimistic   float64 `json:"optimistic"`
+}
+
+// CycleMetricsDTO is what happened in one cycle
+type CycleMetricsDTO struct {
+	ID                string  `json:"id"`
+	Name              string  `json:"name"`
+	StartsAt          string  `json:"startsAt"`
+	EndsAt            string  `json:"endsAt"`
+	InitialScope      int     `json:"initialScope"`
+	FinalScope        int     `json:"finalScope"`
+	CompletedScope    int     `json:"completedScope"`
+	CompletionRate    float64 `json:"completionRate"`
+	ScopeCreepPercent float64 `json:"scopeCreepPercent"`
+	CompletedIssues   int     `json:"completedIssues"`
+}
+
+// RenderCycleAnalysis renders cycle analytics as text or JSON
+func (f *Formatter) RenderCycleAnalysis(analysis *cycles.CycleAnalysis, teamName, assigneeName string, showRecommendation bool, outputType OutputType) string {
+	if !outputType.IsJSON() {
+		return f.CycleAnalysis(analysis, teamName, assigneeName, showRecommendation)
+	}
+	dto := CycleAnalysisDTO{
+		Team:                 teamName,
+		Assignee:             assigneeName,
+		CyclesAnalyzed:       analysis.CycleCount,
+		AvgVelocity:          analysis.AvgVelocity,
+		MedianVelocity:       analysis.MedianVelocity,
+		VelocityStdDev:       analysis.StdDevVelocity,
+		AvgCompletionRate:    analysis.AvgCompletionRate,
+		AvgScopeCreepPercent: analysis.AvgScopeCreepPercent,
+		AvgThroughput:        analysis.AvgThroughput,
+		Cycles:               make([]CycleMetricsDTO, 0, len(analysis.Metrics)),
+	}
+	if showRecommendation && analysis.CycleCount > 0 {
+		dto.Recommendation = &RecommendationDTO{Conservative: analysis.P20Velocity, Target: analysis.MedianVelocity, Optimistic: analysis.P80Velocity}
+	}
+	for _, m := range analysis.Metrics {
+		dto.Cycles = append(dto.Cycles, CycleMetricsDTO{
+			ID: m.CycleID, Name: m.CycleName, StartsAt: m.StartDate, EndsAt: m.EndDate,
+			InitialScope: m.InitialScope, FinalScope: m.FinalScope, CompletedScope: m.CompletedScope,
+			CompletionRate: m.CompletionRate, ScopeCreepPercent: m.ScopeCreepPercent, CompletedIssues: m.CompletedIssues,
+		})
+	}
+	return (&JSONRenderer{}).marshal(dto)
+}
+
+// CycleAnalysis formats cycle analytics data as text
 func (f *Formatter) CycleAnalysis(analysis *cycles.CycleAnalysis, teamName, assigneeName string, showRecommendation bool) string {
 	if analysis == nil {
 		return "No cycle analysis data available."
@@ -208,9 +128,9 @@ func (f *Formatter) CycleAnalysis(analysis *cycles.CycleAnalysis, teamName, assi
 		b.WriteString("\nRECOMMENDATION\n")
 		b.WriteString(line(30))
 		b.WriteString("\n")
-		b.WriteString(fmtSprintf("  Conservative: %.0f points (P80)\n", analysis.P80Velocity))
+		b.WriteString(fmtSprintf("  Conservative: %.0f points (4 of 5 cycles reached this)\n", analysis.P20Velocity))
 		b.WriteString(fmtSprintf("  Target: %.0f points (Median)\n", analysis.MedianVelocity))
-		b.WriteString(fmtSprintf("  Optimistic: %.0f points (P20)\n", analysis.P20Velocity))
+		b.WriteString(fmtSprintf("  Optimistic: %.0f points (1 of 5 cycles reached this)\n", analysis.P80Velocity))
 	}
 
 	return b.String()

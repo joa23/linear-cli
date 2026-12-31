@@ -3,6 +3,7 @@ package guidance
 import (
 	"github.com/joa23/linear-cli/pkg/linear/core"
 
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -123,7 +124,7 @@ func ResourceNotFoundError(resourceType, resourceID string, err error) error {
 			"linear_get_issue(issueId) - Check issue and its comments",
 		},
 	}
-	
+
 	return &ErrorWithGuidance{
 		Operation: fmt.Sprintf("Find %s", resourceType),
 		Reason:    fmt.Sprintf("%s with ID '%s' not found", resourceType, resourceID),
@@ -167,7 +168,6 @@ func NetworkRetryError(operation string, err error) error {
 			"Wait a few seconds and retry the operation",
 			"Check your internet connection",
 			"If the error persists, Linear's API might be experiencing issues",
-			"The operation will be automatically retried with exponential backoff",
 		},
 		OriginalErr: err,
 	}
@@ -196,11 +196,11 @@ func OperationFailedError(operation, resourceType string, guidance []string) err
 		"Check if you have permission to perform this operation",
 		"Try fetching the resource first to verify it exists",
 	}
-	
+
 	if len(guidance) > 0 {
 		defaultGuidance = append(defaultGuidance, guidance...)
 	}
-	
+
 	return &ErrorWithGuidance{
 		Operation: operation,
 		Reason:    "operation was not successful",
@@ -250,35 +250,41 @@ func EnhanceGenericError(operation string, err error) error {
 	if err == nil {
 		return nil
 	}
-	
+
+	// Never advise to repeat a change that Linear may have saved
+	var uncertain *core.UncertainChangeError
+	if errors.As(err, &uncertain) {
+		return fmt.Errorf("%s: %w", operation, uncertain)
+	}
+
 	// Check for specific error patterns and enhance them
 	errStr := err.Error()
-	
+
 	// State ID errors
 	if strings.Contains(errStr, "Entity not found in validateAccess: stateId") {
 		return InvalidStateIDError("unknown", err)
 	}
-	
+
 	// Authentication errors
 	if strings.Contains(errStr, "401") || strings.Contains(errStr, "unauthorized") {
 		return AuthenticationRequiredError(operation)
 	}
-	
+
 	// Rate limit errors
 	if strings.Contains(errStr, "429") || strings.Contains(errStr, "rate limit") {
 		return RateLimitErrorWithGuidance(operation, 60)
 	}
-	
+
 	// Network errors
 	if strings.Contains(errStr, "network") || strings.Contains(errStr, "connection") {
 		return NetworkRetryError(operation, err)
 	}
-	
+
 	// Resource not found
 	if strings.Contains(errStr, "not found") || strings.Contains(errStr, "404") {
 		return ResourceNotFoundError("resource", "unknown", err)
 	}
-	
+
 	// Default enhancement
 	return &ErrorWithGuidance{
 		Operation:   operation,

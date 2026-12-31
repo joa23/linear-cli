@@ -4,8 +4,11 @@ import (
 	"github.com/joa23/linear-cli/pkg/linear/core"
 	"github.com/joa23/linear-cli/pkg/linear/guidance"
 	"github.com/joa23/linear-cli/pkg/linear/identifiers"
+	"github.com/joa23/linear-cli/pkg/linear/milestones"
+	"github.com/joa23/linear-cli/pkg/linear/projects"
 
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -19,21 +22,34 @@ type ResolvedUser struct {
 	IsApplication bool
 }
 
+// resolvedUserFrom keeps the two facts callers need: the ID, and person or agent
+func resolvedUserFrom(user *core.User) *ResolvedUser {
+	return &ResolvedUser{ID: user.ID, IsApplication: user.App}
+}
+
 // Resolver handles intelligent resolution of human-readable identifiers to UUIDs
 // It manages caching and provides smart matching with ambiguity detection
 //
 // Why: The MCP server should accept human-readable inputs (emails, names, CEN-123)
 // instead of forcing clients to look up UUIDs. The resolver handles this translation.
 type Resolver struct {
-	client *Client
-	cache  *resolverCache
+	client   *Client
+	users    *lookupCache[ResolvedUser] // by name and email
+	teams    *lookupCache[string]       // IDs by name and key
+	issues   *lookupCache[string]       // IDs by identifier
+	labels   *lookupCache[string]       // IDs by team ID and name
+	projects *lookupCache[string]       // IDs by team ID and name
 }
 
 // NewResolver creates a new resolver with the default cache TTL
 func NewResolver(client *Client) *Resolver {
 	return &Resolver{
-		client: client,
-		cache:  newResolverCache(defaultCacheTTL),
+		client:   client,
+		users:    newLookupCache[ResolvedUser](defaultCacheTTL),
+		teams:    newLookupCache[string](defaultCacheTTL),
+		issues:   newLookupCache[string](defaultCacheTTL),
+		labels:   newLookupCache[string](defaultCacheTTL),
+		projects: newLookupCache[string](defaultCacheTTL),
 	}
 }
 
@@ -41,7 +57,7 @@ func NewResolver(client *Client) *Resolver {
 // containing the UUID and whether it's an OAuth application.
 // Supports:
 // - "me" - resolves to the authenticated user
-// - UUIDs - returned as-is (already resolved, IsApplication=false)
+// - UUIDs - looked up, to learn whether the user is an agent
 // - Email addresses: "john@company.com"
 // - Display names: "John Doe"
 // - First names: "John" (errors if ambiguous)
@@ -62,14 +78,16 @@ func (r *Resolver) ResolveUser(nameOrEmail string) (*ResolvedUser, error) {
 		if err != nil {
 			return nil, fmt.Errorf("failed to resolve 'me': %w", err)
 		}
-		// Use auth mode to determine if delegateId should be used
-		isApp := r.client.IsAgentMode()
-		return &ResolvedUser{ID: viewer.ID, IsApplication: isApp}, nil
+		return resolvedUserFrom(viewer), nil
 	}
 
-	// If it's already a UUID, return as-is (assume not an application without more info)
+	// A UUID does not say whether it is a person or an agent, so look it up
 	if identifiers.IsUUID(nameOrEmail) {
-		return &ResolvedUser{ID: nameOrEmail, IsApplication: false}, nil
+		user, err := r.client.Teams.GetUser(nameOrEmail)
+		if err != nil {
+			return nil, fmt.Errorf("failed to resolve user by ID: %w", err)
+		}
+		return resolvedUserFrom(user), nil
 	}
 
 	// Check if it's an email
@@ -84,10 +102,8 @@ func (r *Resolver) ResolveUser(nameOrEmail string) (*ResolvedUser, error) {
 // resolveUserByEmail resolves a user by their email address
 func (r *Resolver) resolveUserByEmail(email string) (*ResolvedUser, error) {
 	// Check cache first
-	if userID, found := r.cache.getUserByEmail(email); found {
-		// Detect OAuth applications by email suffix
-		isApp := strings.HasSuffix(email, "@oauthapp.linear.app")
-		return &ResolvedUser{ID: userID, IsApplication: isApp}, nil
+	if user, found := r.users.get(email); found {
+		return &user, nil
 	}
 
 	// Use the existing GetUserByEmail method
@@ -104,49 +120,29 @@ func (r *Resolver) resolveUserByEmail(email string) (*ResolvedUser, error) {
 	}
 
 	// Cache the result
-	r.cache.setUserByEmail(email, user.ID)
-	r.cache.setUserByName(user.Name, user.ID)
-
-	// Detect OAuth applications by email suffix
-	isApp := strings.HasSuffix(user.Email, "@oauthapp.linear.app")
-	return &ResolvedUser{ID: user.ID, IsApplication: isApp}, nil
+	resolved := resolvedUserFrom(user)
+	r.users.set(email, *resolved)
+	r.users.set(user.Name, *resolved)
+	return resolved, nil
 }
 
 // resolveUserByName resolves a user by their name (display name or full name)
 // Performs fuzzy matching and errors if multiple matches are found
 func (r *Resolver) resolveUserByName(name string) (*ResolvedUser, error) {
 	// Check cache first
-	if userID, found := r.cache.getUserByName(name); found {
-		// Can't determine IsApplication from cache without email, assume false
-		return &ResolvedUser{ID: userID, IsApplication: false}, nil
+	if user, found := r.users.get(name); found {
+		return &user, nil
 	}
 
 	// Use Linear's displayName filter for efficient server-side search
 	// Try exact match first
 	activeOnly := true
-	users, err := r.client.Teams.ListUsersWithDisplayNameFilter(name, &activeOnly, 10)
+	users, err := r.client.Teams.ListUsersWithDisplayNameFilter(name, &activeOnly, 50)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list users for name resolution: %w", err)
 	}
 
-	// Find matching users
-	var matches []core.User
-	nameLower := strings.ToLower(name)
-
-	for _, user := range users {
-		// Check exact match (case-insensitive)
-		if strings.ToLower(user.Name) == nameLower ||
-			strings.ToLower(user.DisplayName) == nameLower {
-			matches = append(matches, user)
-			continue
-		}
-
-		// Check if name is part of the full name (fuzzy match)
-		if strings.Contains(strings.ToLower(user.Name), nameLower) ||
-			strings.Contains(strings.ToLower(user.DisplayName), nameLower) {
-			matches = append(matches, user)
-		}
-	}
+	matches := bestMatches(users, name, func(user core.User) []string { return []string{user.Name, user.DisplayName} })
 
 	// Handle no matches
 	if len(matches) == 0 {
@@ -187,15 +183,13 @@ linear_update_issue("CEN-123", {assigneeId: "%s"})`,
 	}
 
 	// Single match found
-	user := matches[0]
+	resolved := resolvedUserFrom(&matches[0])
 
 	// Cache the result
-	r.cache.setUserByName(name, user.ID)
-	r.cache.setUserByEmail(user.Email, user.ID)
+	r.users.set(name, *resolved)
+	r.users.set(matches[0].Email, *resolved)
 
-	// Detect OAuth applications by email suffix
-	isApp := strings.HasSuffix(user.Email, "@oauthapp.linear.app")
-	return &ResolvedUser{ID: user.ID, IsApplication: isApp}, nil
+	return resolved, nil
 }
 
 // ResolveTeam resolves a team identifier (name or key) to a team UUID
@@ -213,13 +207,7 @@ func (r *Resolver) ResolveTeam(keyOrName string) (string, error) {
 		}
 	}
 
-	// Check cache by key first
-	if teamID, found := r.cache.getTeamByKey(keyOrName); found {
-		return teamID, nil
-	}
-
-	// Check cache by name
-	if teamID, found := r.cache.getTeamByName(keyOrName); found {
+	if teamID, found := r.teams.get(keyOrName); found {
 		return teamID, nil
 	}
 
@@ -229,25 +217,17 @@ func (r *Resolver) ResolveTeam(keyOrName string) (string, error) {
 		return "", fmt.Errorf("failed to fetch teams for resolution: %w", err)
 	}
 
-	// Try exact match on key first (case-insensitive)
-	keyUpper := strings.ToUpper(keyOrName)
-	for _, team := range teams {
-		if strings.ToUpper(team.Key) == keyUpper {
-			// Cache by both key and name
-			r.cache.setTeamByKey(team.Key, team.ID)
-			r.cache.setTeamByName(team.Name, team.ID)
-			return team.ID, nil
-		}
-	}
-
-	// Try exact match on name (case-insensitive)
-	nameLower := strings.ToLower(keyOrName)
-	for _, team := range teams {
-		if strings.ToLower(team.Name) == nameLower {
-			// Cache by both key and name
-			r.cache.setTeamByKey(team.Key, team.ID)
-			r.cache.setTeamByName(team.Name, team.ID)
-			return team.ID, nil
+	// An ID wins over a key, and a key over a name
+	for _, matches := range []func(core.Team) bool{
+		func(team core.Team) bool { return strings.EqualFold(team.ID, keyOrName) },
+		func(team core.Team) bool { return strings.EqualFold(team.Key, keyOrName) },
+		func(team core.Team) bool { return strings.EqualFold(team.Name, keyOrName) },
+	} {
+		for _, team := range teams {
+			if matches(team) {
+				r.teams.set(keyOrName, team.ID)
+				return team.ID, nil
+			}
 		}
 	}
 
@@ -281,7 +261,7 @@ func (r *Resolver) ResolveIssue(identifier string) (string, error) {
 	}
 
 	// Check cache
-	if issueID, found := r.cache.getIssueByIdentifier(identifier); found {
+	if issueID, found := r.issues.get(identifier); found {
 		return issueID, nil
 	}
 
@@ -300,146 +280,147 @@ func (r *Resolver) ResolveIssue(identifier string) (string, error) {
 	}
 
 	// Cache and return the result
-	r.cache.setIssueByIdentifier(identifier, issue.ID)
+	r.issues.set(identifier, issue.ID)
 	return issue.ID, nil
 }
 
-// ResolveCycle resolves a cycle identifier (number or name) to a cycle UUID
-// Supports:
-// - Cycle numbers: "62" (fastest lookup)
-// - Cycle names: "Cycle 67" or "Sprint Planning"
+// bestMatches returns the items with exactly this name. If there are none, it
+// returns those with the text in their name. Upper and lower case are the same.
+func bestMatches[T any](items []T, text string, names func(T) []string) []T {
+	var exact, partial []T
+	text = strings.ToLower(text)
+	for _, item := range items {
+		isExact, isPartial := false, false
+		for _, name := range names(item) {
+			name = strings.ToLower(name)
+			isExact = isExact || name == text
+			isPartial = isPartial || strings.Contains(name, text)
+		}
+		if isExact {
+			exact = append(exact, item)
+		} else if isPartial {
+			partial = append(partial, item)
+		}
+	}
+	if len(exact) > 0 {
+		return exact
+	}
+	return partial
+}
+
+// ResolveCycle finds the UUID of a team's cycle. It accepts:
+//   - a UUID, returned as it is
+//   - "current" for the active cycle, "next" for the one after it
+//   - a number: "62" or "Cycle 62"
+//   - a name or a part of one
 //
-// Returns error with suggestions if multiple cycles match
+// If several cycles match, the error lists them.
 func (r *Resolver) ResolveCycle(numberOrNameOrID string, teamID string) (string, error) {
-	// Validate input
 	if numberOrNameOrID == "" {
-		return "", &core.ValidationError{
-			Field:   "cycle",
-			Message: "cycle identifier cannot be empty",
-		}
+		return "", &core.ValidationError{Field: "cycle", Message: "cycle identifier cannot be empty"}
 	}
-
 	if teamID == "" {
-		return "", &core.ValidationError{
-			Field:   "teamId",
-			Message: "team ID is required for cycle resolution",
-		}
+		return "", &core.ValidationError{Field: "teamId", Message: "team ID is required for cycle resolution"}
 	}
-
-	// Check if it's a UUID (36 chars, contains hyphens)
-	if len(numberOrNameOrID) == 36 && strings.Contains(numberOrNameOrID, "-") {
-		// Assume it's already a UUID, return as-is
+	if identifiers.IsUUID(numberOrNameOrID) {
 		return numberOrNameOrID, nil
 	}
-
-	// Try to resolve as number first (fastest path)
-	cycleID, err := r.resolveCycleByNumber(numberOrNameOrID, teamID)
-	if err == nil {
-		return cycleID, nil
+	if strings.EqualFold(numberOrNameOrID, "current") {
+		return r.activeCycle(teamID)
 	}
-
-	// Try to resolve as name
-	return r.resolveCycleName(numberOrNameOrID, teamID)
+	if strings.EqualFold(numberOrNameOrID, "next") {
+		return r.nextCycle(teamID)
+	}
+	cycles, err := r.cyclesNamed(numberOrNameOrID, teamID)
+	if err != nil {
+		return "", err
+	}
+	if len(cycles) == 0 {
+		// Linear shows a cycle without a name as "Cycle 62"
+		if number, found := strings.CutPrefix(strings.ToLower(numberOrNameOrID), "cycle "); found {
+			if cycles, err = r.cyclesNamed(strings.TrimSpace(number), teamID); err != nil {
+				return "", err
+			}
+		}
+	}
+	switch len(cycles) {
+	case 0:
+		return "", &core.NotFoundError{ResourceType: "cycle", ResourceID: numberOrNameOrID}
+	case 1:
+		return cycles[0].ID, nil
+	default:
+		return "", ambiguousCycle(numberOrNameOrID, cycles)
+	}
 }
 
-// resolveCycleByNumber resolves a cycle by its number (e.g., "62")
-func (r *Resolver) resolveCycleByNumber(numberStr string, teamID string) (string, error) {
-	// Parse the number
-	var cycleNumber int
-	_, err := fmt.Sscanf(numberStr, "%d", &cycleNumber)
+// activeCycle returns the cycle that runs now
+func (r *Resolver) activeCycle(teamID string) (string, error) {
+	active := true
+	result, err := r.client.Cycles.ListCycles(&core.CycleFilter{TeamID: teamID, IsActive: &active, Limit: 1})
 	if err != nil {
-		// Not a valid number, let caller try other resolution methods
-		return "", fmt.Errorf("not a cycle number")
+		return "", fmt.Errorf("failed to find the current cycle: %w", err)
 	}
-
-	// Fetch cycles for the team
-	cycles, err := r.client.Cycles.ListCycles(&core.CycleFilter{
-		TeamID: teamID,
-		Limit:  100, // Get enough cycles to find the match
-	})
-	if err != nil {
-		return "", fmt.Errorf("failed to list cycles: %w", err)
+	if len(result.Cycles) == 0 {
+		return "", &core.NotFoundError{ResourceType: "cycle", ResourceID: "current"}
 	}
-
-	// Find matching cycle by number
-	for _, cycle := range cycles.Cycles {
-		if cycle.Number == cycleNumber {
-			return cycle.ID, nil
-		}
-	}
-
-	// Not found
-	return "", fmt.Errorf("cycle number %d not found", cycleNumber)
+	return result.Cycles[0].ID, nil
 }
 
-// resolveCycleName resolves a cycle by its name (e.g., "Cycle 67" or "Sprint Planning")
-func (r *Resolver) resolveCycleName(name string, teamID string) (string, error) {
-	// Fetch cycles for the team
-	cycles, err := r.client.Cycles.ListCycles(&core.CycleFilter{
-		TeamID: teamID,
-		Limit:  100,
-	})
+// nextCycle returns the first cycle that has not started yet
+func (r *Resolver) nextCycle(teamID string) (string, error) {
+	future := true
+	result, err := r.client.Cycles.ListCycles(&core.CycleFilter{TeamID: teamID, IsFuture: &future, Limit: 100})
 	if err != nil {
-		return "", fmt.Errorf("failed to list cycles: %w", err)
+		return "", fmt.Errorf("failed to find the next cycle: %w", err)
 	}
-
-	// Find matching cycles by name (case-insensitive)
-	var matches []core.Cycle
-	nameLower := strings.ToLower(name)
-
-	for _, cycle := range cycles.Cycles {
-		// Check exact match (case-insensitive)
-		if strings.ToLower(cycle.Name) == nameLower {
-			matches = append(matches, cycle)
-			continue
-		}
-
-		// Check if name is part of cycle name (fuzzy match)
-		if strings.Contains(strings.ToLower(cycle.Name), nameLower) {
-			matches = append(matches, cycle)
+	if len(result.Cycles) == 0 {
+		return "", &core.NotFoundError{ResourceType: "cycle", ResourceID: "next"}
+	}
+	next := result.Cycles[0]
+	for _, cycle := range result.Cycles {
+		if cycle.Number < next.Number {
+			next = cycle
 		}
 	}
+	return next.ID, nil
+}
 
-	// Handle no matches
-	if len(matches) == 0 {
-		return "", &core.NotFoundError{
-			ResourceType: "cycle",
-			ResourceID:   name,
+// cyclesNamed finds cycles by number, which wins, or by name
+func (r *Resolver) cyclesNamed(text, teamID string) ([]core.Cycle, error) {
+	result, err := r.client.Cycles.ListCycles(&core.CycleFilter{TeamID: teamID, Name: text, Limit: 100})
+	if err != nil {
+		return nil, fmt.Errorf("failed to list cycles: %w", err)
+	}
+	if number, err := strconv.Atoi(text); err == nil {
+		for _, cycle := range result.Cycles {
+			if cycle.Number == number {
+				return []core.Cycle{cycle}, nil
+			}
 		}
 	}
+	return bestMatches(result.Cycles, text, func(cycle core.Cycle) []string { return []string{cycle.Name} }), nil
+}
 
-	// Handle ambiguous matches
-	if len(matches) > 1 {
-		// Build suggestions
-		var suggestions []string
-		for _, cycle := range matches {
-			suggestions = append(suggestions, fmt.Sprintf("#%d: %s", cycle.Number, cycle.Name))
-		}
-
-		return "", &guidance.ErrorWithGuidance{
-			Operation: "Resolve cycle",
-			Reason:    fmt.Sprintf("multiple cycles match '%s'", name),
-			Guidance: []string{
-				"Use the cycle number for exact matching (e.g., '62' instead of 'Cycle 62')",
-				"Use the complete cycle name",
-				"Choose from the suggestions below",
-			},
-			Example: fmt.Sprintf(`// Use cycle number for exact match:
-linear_search resource="issues" query={"cycleId":"%d"}
-
-// Or use full name:
-linear_search resource="issues" query={"cycleId":"%s"}`,
-				matches[0].Number, matches[0].Name),
-			OriginalErr: &core.ValidationError{
-				Field:  "cycle",
-				Value:  name,
-				Reason: fmt.Sprintf("ambiguous, matches: %s", strings.Join(suggestions, ", ")),
-			},
-		}
+func ambiguousCycle(text string, cycles []core.Cycle) error {
+	var suggestions []string
+	for _, cycle := range cycles {
+		suggestions = append(suggestions, fmt.Sprintf("#%d: %s", cycle.Number, cycle.Name))
 	}
-
-	// Single match found
-	return matches[0].ID, nil
+	return &guidance.ErrorWithGuidance{
+		Operation: "Resolve cycle",
+		Reason:    fmt.Sprintf("multiple cycles match '%s'", text),
+		Guidance: []string{
+			"Use the cycle number for exact matching (e.g., '62')",
+			"Use the complete cycle name",
+			"Choose from the suggestions below",
+		},
+		Example: fmt.Sprintf("Matching cycles: %s", strings.Join(suggestions, ", ")),
+		OriginalErr: &core.ValidationError{
+			Field:  "cycle",
+			Value:  text,
+			Reason: fmt.Sprintf("ambiguous, matches: %s", strings.Join(suggestions, ", ")),
+		},
+	}
 }
 
 // ResolveProject resolves a project identifier (name or UUID) to a project UUID
@@ -465,39 +446,28 @@ func (r *Resolver) ResolveProject(nameOrID string, teamID string) (string, error
 		return nameOrID, nil
 	}
 
-	// Check cache first
-	if projectID, found := r.cache.getProjectByName(nameOrID); found {
+	cacheKey := teamID + ":" + nameOrID
+	if projectID, found := r.projects.get(cacheKey); found {
 		return projectID, nil
 	}
 
-	// Fetch projects (scoped to team if provided)
-	var allProjects []core.Project
-	var err error
-	if teamID != "" {
-		allProjects, err = r.client.Projects.ListByTeam(teamID, 100)
-	} else {
-		allProjects, err = r.client.Projects.ListAllProjects(100)
-	}
+	page, err := r.client.Projects.Find(projects.Query{Name: nameOrID, TeamID: teamID, Limit: 250})
 	if err != nil {
 		return "", fmt.Errorf("failed to fetch projects for resolution: %w", err)
 	}
-
-	// Find matching projects by name (case-insensitive)
+	candidates := page.Projects
 	var matches []core.Project
-	nameLower := strings.ToLower(nameOrID)
-
-	for _, project := range allProjects {
-		if strings.ToLower(project.Name) == nameLower {
+	for _, project := range candidates {
+		if strings.EqualFold(project.Name, nameOrID) {
 			matches = append(matches, project)
 		}
 	}
 
 	// Handle no matches
 	if len(matches) == 0 {
-		// Build list of available projects for error message
-		var available []string
-		for _, p := range allProjects {
-			available = append(available, p.Name)
+		var similar []string
+		for _, p := range candidates {
+			similar = append(similar, p.Name)
 		}
 
 		return "", &guidance.ErrorWithGuidance{
@@ -508,7 +478,7 @@ func (r *Resolver) ResolveProject(nameOrID string, teamID string) (string, error
 				"Use 'linear projects list' to see available projects",
 				"Use the project UUID for exact matching",
 			},
-			Example: fmt.Sprintf("Available projects: %s", strings.Join(available, ", ")),
+			Example: fmt.Sprintf("Projects with a similar name: %s", firstNonEmpty(strings.Join(similar, ", "), "none")),
 			OriginalErr: &core.NotFoundError{
 				ResourceType: "project",
 				ResourceID:   nameOrID,
@@ -541,8 +511,55 @@ func (r *Resolver) ResolveProject(nameOrID string, teamID string) (string, error
 
 	// Single match found — cache and return
 	project := matches[0]
-	r.cache.setProjectByName(nameOrID, project.ID)
+	r.projects.set(cacheKey, project.ID)
 	return project.ID, nil
+}
+
+// ResolveMilestone finds the UUID of a project milestone by its full name. A UUID
+// is returned as it is. An empty project ID searches the whole workspace.
+func (r *Resolver) ResolveMilestone(nameOrID, projectID string) (string, error) {
+	if nameOrID == "" {
+		return "", &core.ValidationError{Field: "milestone", Message: "milestone cannot be empty"}
+	}
+	if identifiers.IsUUID(nameOrID) {
+		return nameOrID, nil
+	}
+	found, err := r.client.Milestones.Find(milestones.Query{ProjectID: projectID, Name: nameOrID})
+	if err != nil {
+		return "", err
+	}
+	var matches []core.ProjectMilestone
+	var similar, places []string
+	for _, milestone := range found {
+		similar = append(similar, milestone.Name)
+		if strings.EqualFold(milestone.Name, nameOrID) {
+			matches = append(matches, milestone)
+			if milestone.Project != nil {
+				places = append(places, fmt.Sprintf("%s (ID: %s)", milestone.Project.Name, milestone.ID))
+			}
+		}
+	}
+	switch len(matches) {
+	case 1:
+		return matches[0].ID, nil
+	case 0:
+		return "", &guidance.ErrorWithGuidance{
+			Operation: "Resolve milestone",
+			Reason:    fmt.Sprintf("milestone '%s' not found", nameOrID),
+			Guidance:  []string{"Use 'linear milestones list --project <project>' to see the milestones"},
+			Example:   fmt.Sprintf("Milestones with a similar name: %s", firstNonEmpty(strings.Join(similar, ", "), "none")),
+			OriginalErr: &core.NotFoundError{
+				ResourceType: "milestone",
+				ResourceID:   nameOrID,
+			},
+		}
+	default:
+		return "", &core.ValidationError{
+			Field:  "milestone",
+			Value:  nameOrID,
+			Reason: fmt.Sprintf("several milestones have this name; add --project or use the ID. Projects: %s", strings.Join(places, ", ")),
+		}
+	}
 }
 
 // ResolveLabel resolves a label name to a label UUID within a specific team
@@ -565,8 +582,10 @@ func (r *Resolver) ResolveLabel(labelName string, teamID string) (string, error)
 		}
 	}
 
-	// Check cache first
-	if labelID, found := r.cache.getLabelByName(teamID, labelName); found {
+	if identifiers.IsUUID(labelName) {
+		return labelName, nil
+	}
+	if labelID, found := r.labels.get(teamID + ":" + labelName); found {
 		return labelID, nil
 	}
 
@@ -581,7 +600,7 @@ func (r *Resolver) ResolveLabel(labelName string, teamID string) (string, error)
 	for _, label := range labels {
 		if strings.ToLower(label.Name) == nameLower {
 			// Cache and return
-			r.cache.setLabelByName(teamID, labelName, label.ID)
+			r.labels.set(teamID+":"+labelName, label.ID)
 			return label.ID, nil
 		}
 	}
@@ -606,4 +625,11 @@ func (r *Resolver) ResolveLabel(labelName string, teamID string) (string, error)
 			ResourceID:   labelName,
 		},
 	}
+}
+
+func firstNonEmpty(text, fallback string) string {
+	if text == "" {
+		return fallback
+	}
+	return text
 }

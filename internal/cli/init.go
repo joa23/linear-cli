@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/joa23/linear-cli/internal/config"
 	"github.com/joa23/linear-cli/pkg/linear/core"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
@@ -15,8 +16,10 @@ import (
 
 // ProjectConfig represents the .linear.yaml config file
 type ProjectConfig struct {
-	Team    string `yaml:"team"`
-	Project string `yaml:"project,omitempty"`
+	Team      string `yaml:"team"`
+	Project   string `yaml:"project,omitempty"`
+	Agent     string `yaml:"agent,omitempty"`     // name of a stored agent login; never a secret
+	Workspace string `yaml:"workspace,omitempty"` // name of a stored workspace login
 }
 
 const configFileName = ".linear.yaml"
@@ -91,8 +94,7 @@ func runInit() error {
 	fmt.Println()
 
 	// Write config file
-	config := ProjectConfig{Team: selectedTeam.Key}
-	if err := writeConfig(config); err != nil {
+	if err := writeConfig(projectConfigFor(selectedTeam.Key)); err != nil {
 		return fmt.Errorf("failed to write config: %w", err)
 	}
 	fmt.Printf("✅ Created %s (team: %s)\n", configFileName, selectedTeam.Key)
@@ -120,6 +122,31 @@ func runInit() error {
 	fmt.Printf("  linear projects list\n")
 
 	return nil
+}
+
+// projectConfigFor returns the new settings for this folder. It keeps the
+// folder's agent and workspace, and its project if the team stays the same.
+func projectConfigFor(team string) ProjectConfig {
+	next := ProjectConfig{Team: team}
+	if workspaceFlag != config.NoAgent {
+		next.Workspace = workspaceFlag // the team is from there
+	}
+	data, err := os.ReadFile(configFileName)
+	if err != nil {
+		return next
+	}
+	var current ProjectConfig
+	if yaml.Unmarshal(data, &current) != nil {
+		return next
+	}
+	next.Agent = current.Agent
+	if workspaceFlag == "" {
+		next.Workspace = current.Workspace
+	}
+	if current.Team == team {
+		next.Project = current.Project
+	}
+	return next
 }
 
 func writeConfig(config ProjectConfig) error {

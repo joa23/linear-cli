@@ -40,9 +40,7 @@ type Refresher struct {
 	storage      *Storage
 	oauthHandler OAuthRefresher
 
-	mu         sync.Mutex
-	refreshing bool
-	lastToken  string // For double-checked locking
+	mu sync.Mutex
 
 	refreshBuffer time.Duration // Proactive refresh buffer (default: 5min)
 }
@@ -141,17 +139,14 @@ func (r *Refresher) refreshTokenLocked(oldToken *TokenData) (string, error) {
 		return "", &NoRefreshTokenError{}
 	}
 
-	// Mark as refreshing
-	r.refreshing = true
-	defer func() {
-		r.refreshing = false
-	}()
-
 	// Call OAuth handler to refresh
 	newTokenData, err := r.oauthHandler.RefreshAccessToken(oldToken.RefreshToken)
 	if err != nil {
-		// Check if this is a session expiration (refresh token also invalid)
-		// This would typically return a 400 or 401 from the OAuth endpoint
+		// A refresh token works only once. If another session used it, that
+		// session has stored, or is about to store, a new login.
+		if renewed := r.renewedByOther(oldToken); renewed != "" {
+			return renewed, nil
+		}
 		return "", &RefreshFailedError{Reason: err}
 	}
 
@@ -170,8 +165,20 @@ func (r *Refresher) refreshTokenLocked(oldToken *TokenData) (string, error) {
 		return "", fmt.Errorf("failed to save refreshed token: %w", err)
 	}
 
-	// Update lastToken for double-checked locking
-	r.lastToken = newTokenData.AccessToken
-
 	return newTokenData.AccessToken, nil
+}
+
+// renewedByOther waits shortly for a login that another session stores. It
+// returns "" if there is none.
+func (r *Refresher) renewedByOther(oldToken *TokenData) string {
+	for attempt := 0; attempt < 5; attempt++ {
+		if attempt > 0 {
+			time.Sleep(200 * time.Millisecond)
+		}
+		stored, err := r.storage.LoadTokenData()
+		if err == nil && stored.AccessToken != oldToken.AccessToken && !IsExpired(stored) {
+			return stored.AccessToken
+		}
+	}
+	return ""
 }

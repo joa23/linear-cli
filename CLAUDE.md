@@ -21,6 +21,8 @@ internal/service/    # Service layer
 internal/skills/     # Embedded Claude Code skills
 internal/oauth/      # OAuth2 flow
 internal/token/      # Secure token storage
+internal/config/     # Settings and named agents
+internal/update/     # Daily check for a new version
 ```
 
 ## For AI Agents (Claude Code)
@@ -47,12 +49,26 @@ team: CEN
 project: my-project  # optional — used when --project flag is omitted
 ```
 
-When set, commands with `--project` (`issues list`, `issues create`, `issues update`, `search`, `deps`, `documents create`) will use this default. Explicit `--project` flags always override it.
+When set, commands with `--project` (`issues list`, `issues create`, `search`, `deps`, `documents create`, `milestones`) will use this default. `issues update` never does, because that would move the issue. Explicit `--project` flags always override it.
 
 ### Authentication Modes
 
-- **User mode**: `--assignee me` assigns to the human's Linear account
-- **Agent mode**: `--assignee me` assigns to the OAuth app (delegate), visible as a separate entity in Linear
+- **User mode**: `--assignee me` means the human
+- **Agent mode**: `--delegate me` means the agent (`--assignee me` is an error)
+
+An issue has an assignee (a person who owns it) and a delegate (an agent who works on it).
+`linear issues assign CEN-123 anna` and `linear issues delegate CEN-123 builder` set them separately.
+
+**Several agents on one computer:** `linear auth login --agent builder` stores a login.
+Select it with `--agent builder`, `LINEAR_AGENT=builder`, or `agent: builder` in `.linear.yaml`
+(this order). `--agent none` selects your own login. An unknown name is an error, never a fallback.
+
+**Several workspaces:** `linear auth login --workspace work` stores your login in another workspace.
+Select it with `--workspace work`, `LINEAR_WORKSPACE=work`, or `workspace: work` in `.linear.yaml`.
+An agent has its own workspace, so select an agent or a workspace, not both.
+
+**Update notice:** once a day the CLI prints a notice on stderr if a newer release exists.
+`LINEAR_NO_UPDATE_CHECK=1` turns it off.
 
 If `linear auth status` shows "Auth mode not set", re-run `linear auth login`.
 
@@ -75,13 +91,14 @@ linear issues get CEN-123 --output json
 **Verbosity Levels** (`--format` flag):
 - `minimal` - Essential fields only (~50 tokens)
 - `compact` - Key metadata (~150 tokens, default)
-- `detailed` - Complete details, truncated comments (~500 tokens). Use `linear issues comments <id>` for full text.
+- `detailed` - Complete details; text output shortens comments, JSON does not (~500 tokens). Use `linear issues comments <id>` for full text.
 - `full` - Complete details, untruncated comments
 
 **Reading Comments:**
 ```bash
 linear issues comments CEN-123          # Full comment bodies
 linear issues comments CEN-123 --last 5 # Last 5 only
+linear issues comments CEN-123 --output json
 ```
 
 **When to use JSON:**
@@ -106,9 +123,10 @@ linear issues get CEN-123 --format minimal --output json
 ```
 
 **All commands with --output support:**
-- `issues list`, `issues get`
+- `issues list`, `issues get`, `issues comments`
 - `cycles list`, `cycles get`, `cycles analyze`
-- `projects list`, `projects get`
+- `projects list`, `projects get`, `projects links`, `projects updates`, `projects comments`
+- `milestones list`, `milestones get`, `milestones create`, `milestones update`
 - `teams list`, `teams get`, `teams labels`, `teams states`
 - `users list`, `users get`, `users me`
 - `search` (all search operations)
@@ -132,8 +150,9 @@ linear issues list --priority 1 --format full
 # Get issues in specific cycle
 linear issues list --cycle 65 --format full
 
-# Filter by assignee
+# Filter by owner (person) or delegate (agent)
 linear issues list --assignee me --format full
+linear issues list --delegate builder --format full
 
 # Combine filters
 linear issues list --state Backlog --labels customer --priority 1 --format full
@@ -152,6 +171,15 @@ linear cycles list --team CEN --format full
 
 # List only active cycles
 linear cycles list --active
+```
+
+#### Projects
+```bash
+linear milestones create "Beta" --project "Q3 Launch" --target-date 2026-08-01
+linear issues update CEN-123 --milestone Beta
+linear projects comment "Q3 Launch" --update --health at-risk --body "Waiting for the API"
+linear projects updates "Q3 Launch" --limit 1
+linear projects link "Q3 Launch" https://example.com/design --title "Design"
 ```
 
 #### Creating Issues
@@ -207,7 +235,7 @@ linear search "authentication" --team CEN
 # Check if work has dependencies
 linear search "OAuth" --has-dependencies --team CEN
 
-# Find complex dependency chains
+# Leave out issues that hold up a long chain of other issues
 linear search --max-depth 5 --team CEN
 
 # Detect circular dependencies (always fix these!)

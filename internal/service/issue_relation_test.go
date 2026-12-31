@@ -71,6 +71,7 @@ func (m *mockIssueClientForRelation) SearchIssues(filters *core.IssueSearchFilte
 func (m *mockIssueClientForRelation) ResolveTeamIdentifier(key string) (string, error) {
 	return "team-uuid", nil
 }
+func (m *mockIssueClientForRelation) AgentOwner() string { return "" }
 func (m *mockIssueClientForRelation) ResolveUserIdentifier(name string) (*linear.ResolvedUser, error) {
 	return &linear.ResolvedUser{ID: "user-uuid"}, nil
 }
@@ -309,4 +310,8 @@ func TestHasServiceFieldsToUpdate(t *testing.T) {
 
 func strPtr(s string) *string {
 	return &s
+}
+
+func (m *mockIssueClientForRelation) ResolveMilestoneIdentifier(nameOrID, projectID string) (string, error) {
+	return nameOrID + "@" + projectID, nil
 }

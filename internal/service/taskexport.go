@@ -4,8 +4,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/joa23/linear-cli/pkg/linear/core"
+	"github.com/joa23/linear-cli/internal/depgraph"
 	"github.com/joa23/linear-cli/internal/taskwriter"
+	"github.com/joa23/linear-cli/pkg/linear/core"
 )
 
 // TaskExportService handles exporting Linear issues to Claude Code task format
@@ -22,10 +23,10 @@ func NewTaskExportService(issueClient IssueClientOperations) *TaskExportService 
 
 // ExportResult contains the result of an export operation
 type ExportResult struct {
-	Tasks              []taskwriter.ClaudeTask
-	TotalTasks         int
-	DependencyCount    int
-	CircularDepsFound  []string
+	Tasks             []taskwriter.ClaudeTask
+	TotalTasks        int
+	DependencyCount   int
+	CircularDepsFound []string
 }
 
 // Export exports a Linear issue and its complete dependency tree to Claude Code task format
@@ -41,9 +42,9 @@ func (s *TaskExportService) Export(identifier string, outputFolder string, dryRu
 	if len(cycles) > 0 {
 		cyclePaths := make([]string, len(cycles))
 		for i, cycle := range cycles {
-			cyclePaths[i] = strings.Join(cycle, " → ")
+			cyclePaths[i] = strings.Join(cycle, ", ")
 		}
-		return nil, fmt.Errorf("circular dependency detected:\n  %s\n\nCannot export. Please resolve circular dependencies in Linear first",
+		return nil, fmt.Errorf("circular dependency detected between:\n  %s\n\nCannot export. Please resolve circular dependencies in Linear first",
 			strings.Join(cyclePaths, "\n  "))
 	}
 
@@ -75,104 +76,53 @@ func (s *TaskExportService) Export(identifier string, outputFolder string, dryRu
 
 // issueNode represents an issue in the dependency graph
 type issueNode struct {
-	issue       *core.Issue
-	children    []string // child issue identifiers
+	issue        *core.Issue
+	children     []string // child issue identifiers
 	dependencies []string // blocking dependencies (what this is blocked by)
 }
 
-// fetchCompleteTree fetches the complete dependency tree starting from the root issue
-// Returns all issues, detected cycles, and any error
+// fetchCompleteTree loads an issue, its children, what blocks them, and so on.
+// It also returns the groups of issues that block each other in a circle.
 func (s *TaskExportService) fetchCompleteTree(rootID string) (map[string]*issueNode, [][]string, error) {
-	visited := make(map[string]*issueNode)
-	stack := make(map[string]bool) // For cycle detection
-	var cycles [][]string
-
-	// DFS to fetch all issues and their dependencies
-	var dfs func(identifier string, path []string) error
-	dfs = func(identifier string, path []string) error {
-		// Cycle detection
-		if stack[identifier] {
-			// Found a cycle - build the cycle path
-			cycleStart := -1
-			for i, id := range path {
-				if id == identifier {
-					cycleStart = i
-					break
-				}
-			}
-			if cycleStart >= 0 {
-				cycle := append(path[cycleStart:], identifier)
-				cycles = append(cycles, cycle)
-			}
-			return nil // Continue processing other paths
+	nodes := make(map[string]*issueNode)
+	blocking := make(depgraph.Graph)
+	for waiting := []string{rootID}; len(waiting) > 0; waiting = waiting[1:] {
+		if _, loaded := nodes[waiting[0]]; loaded {
+			continue
 		}
-
-		// Already visited - skip
-		if _, exists := visited[identifier]; exists {
-			return nil
-		}
-
-		// Mark as visiting (on stack)
-		stack[identifier] = true
-		currentPath := append(path, identifier)
-
-		// Fetch issue
-		issue, err := s.issueClient.GetIssue(identifier)
+		node, err := s.fetchNode(waiting[0])
 		if err != nil {
-			return fmt.Errorf("failed to fetch issue %s: %w", identifier, err)
+			return nil, nil, err
 		}
-
-		// Create node
-		node := &issueNode{
-			issue:        issue,
-			children:     []string{},
-			dependencies: []string{},
+		nodes[node.issue.Identifier] = node
+		for _, first := range append(append([]string{}, node.children...), node.dependencies...) {
+			blocking.Add(first, node.issue.Identifier) // children block their parent
+			waiting = append(waiting, first)
 		}
-
-		// Extract children
-		for _, child := range issue.Children.Nodes {
-			node.children = append(node.children, child.Identifier)
-		}
-
-		// Extract dependencies from relations
-		issueWithRel, err := s.issueClient.IssueClient().GetIssueWithRelations(identifier)
-		if err == nil {
-			// InverseRelations = issues that block this one
-			for _, rel := range issueWithRel.InverseRelations.Nodes {
-				if rel.Type == core.RelationBlocks && rel.Issue != nil {
-					node.dependencies = append(node.dependencies, rel.Issue.Identifier)
-				}
-			}
-		}
-
-		// Store node
-		visited[identifier] = node
-
-		// Recursively fetch children
-		for _, childID := range node.children {
-			if err := dfs(childID, currentPath); err != nil {
-				return err
-			}
-		}
-
-		// Recursively fetch dependencies
-		for _, depID := range node.dependencies {
-			if err := dfs(depID, currentPath); err != nil {
-				return err
-			}
-		}
-
-		// Remove from stack (done visiting)
-		delete(stack, identifier)
-		return nil
 	}
+	return nodes, blocking.Loops(), nil
+}
 
-	// Start DFS from root
-	if err := dfs(rootID, []string{}); err != nil {
-		return nil, nil, err
+// fetchNode loads one issue and the issues that must be done before it
+func (s *TaskExportService) fetchNode(identifier string) (*issueNode, error) {
+	issue, err := s.issueClient.GetIssue(identifier)
+	if err != nil {
+		return nil, fmt.Errorf("failed to fetch issue %s: %w", identifier, err)
 	}
-
-	return visited, cycles, nil
+	links, err := s.issueClient.IssueClient().GetIssueWithRelations(identifier)
+	if err != nil {
+		return nil, fmt.Errorf("failed to fetch what blocks %s: %w", identifier, err)
+	}
+	node := &issueNode{issue: issue}
+	for _, child := range issue.Children.Nodes {
+		node.children = append(node.children, child.Identifier)
+	}
+	for _, link := range links.InverseRelations.Nodes {
+		if link.Type == core.RelationBlocks && link.Issue != nil {
+			node.dependencies = append(node.dependencies, link.Issue.Identifier)
+		}
+	}
+	return node, nil
 }
 
 // convertToTasks converts Linear issues to Claude Code task format
@@ -261,48 +211,48 @@ func (s *TaskExportService) buildActiveForm(title string) string {
 
 	// Map of common imperative verbs to -ing forms
 	verbMap := map[string]string{
-		"add":        "Adding",
-		"fix":        "Fixing",
-		"update":     "Updating",
-		"create":     "Creating",
-		"implement":  "Implementing",
-		"remove":     "Removing",
-		"delete":     "Deleting",
-		"refactor":   "Refactoring",
-		"improve":    "Improving",
-		"optimize":   "Optimizing",
-		"test":       "Testing",
-		"debug":      "Debugging",
-		"migrate":    "Migrating",
-		"upgrade":    "Upgrading",
-		"downgrade":  "Downgrading",
-		"install":    "Installing",
-		"configure":  "Configuring",
-		"setup":      "Setting up",
-		"set":        "Setting",
-		"write":      "Writing",
-		"read":       "Reading",
-		"parse":      "Parsing",
-		"validate":   "Validating",
-		"verify":     "Verifying",
-		"check":      "Checking",
-		"review":     "Reviewing",
+		"add":         "Adding",
+		"fix":         "Fixing",
+		"update":      "Updating",
+		"create":      "Creating",
+		"implement":   "Implementing",
+		"remove":      "Removing",
+		"delete":      "Deleting",
+		"refactor":    "Refactoring",
+		"improve":     "Improving",
+		"optimize":    "Optimizing",
+		"test":        "Testing",
+		"debug":       "Debugging",
+		"migrate":     "Migrating",
+		"upgrade":     "Upgrading",
+		"downgrade":   "Downgrading",
+		"install":     "Installing",
+		"configure":   "Configuring",
+		"setup":       "Setting up",
+		"set":         "Setting",
+		"write":       "Writing",
+		"read":        "Reading",
+		"parse":       "Parsing",
+		"validate":    "Validating",
+		"verify":      "Verifying",
+		"check":       "Checking",
+		"review":      "Reviewing",
 		"investigate": "Investigating",
-		"analyze":    "Analyzing",
-		"design":     "Designing",
-		"plan":       "Planning",
-		"research":   "Researching",
-		"document":   "Documenting",
-		"clean":      "Cleaning",
-		"rebuild":    "Rebuilding",
-		"deploy":     "Deploying",
-		"release":    "Releasing",
-		"merge":      "Merging",
-		"rebase":     "Rebasing",
-		"revert":     "Reverting",
-		"restore":    "Restoring",
-		"backup":     "Backing up",
-		"archive":    "Archiving",
+		"analyze":     "Analyzing",
+		"design":      "Designing",
+		"plan":        "Planning",
+		"research":    "Researching",
+		"document":    "Documenting",
+		"clean":       "Cleaning",
+		"rebuild":     "Rebuilding",
+		"deploy":      "Deploying",
+		"release":     "Releasing",
+		"merge":       "Merging",
+		"rebase":      "Rebasing",
+		"revert":      "Reverting",
+		"restore":     "Restoring",
+		"backup":      "Backing up",
+		"archive":     "Archiving",
 	}
 
 	if ingForm, exists := verbMap[firstWord]; exists {

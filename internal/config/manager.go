@@ -3,9 +3,10 @@ package config
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"time"
 
+	"github.com/joa23/linear-cli/internal/configdir"
+	"github.com/joa23/linear-cli/internal/fileutil"
 	"gopkg.in/yaml.v3"
 )
 
@@ -13,11 +14,12 @@ import (
 // It supports multiple configuration sources with environment variables
 // taking precedence over file-based configuration.
 type Config struct {
-	LogLevel        string                       `yaml:"log_level"`        // Logging verbosity: debug, info, warn, error
-	LogFile         string                       `yaml:"log_file,omitempty"` // Optional log file path
-	PollingInterval string                       `yaml:"polling_interval"`   // How often to check for updates (e.g., "60s")
-	Linear          LinearConfig                 `yaml:"linear,omitempty"`   // Global Linear OAuth credentials
-	Workspaces      map[string]WorkspaceConfig   `yaml:"workspaces,omitempty"` // Per-workspace configurations
+	LogLevel        string                     `yaml:"log_level"`            // Logging verbosity: debug, info, warn, error
+	LogFile         string                     `yaml:"log_file,omitempty"`   // Optional log file path
+	PollingInterval string                     `yaml:"polling_interval"`     // How often to check for updates (e.g., "60s")
+	Linear          LinearConfig               `yaml:"linear,omitempty"`     // Global Linear OAuth credentials
+	Workspaces      map[string]WorkspaceConfig `yaml:"workspaces,omitempty"` // Per-workspace configurations
+	Agents          map[string]AgentConfig     `yaml:"agents,omitempty"`     // Named agents, one Linear app each
 }
 
 // LinearConfig holds Linear OAuth credentials
@@ -33,6 +35,7 @@ type WorkspaceConfig struct {
 	LinearClientID     string `yaml:"linear_client_id"`
 	LinearClientSecret string `yaml:"linear_client_secret"`
 	Description        string `yaml:"description,omitempty"`
+	Port               int    `yaml:"port,omitempty"` // OAuth callback port
 }
 
 // Manager handles configuration file operations with support for:
@@ -46,15 +49,8 @@ type Manager struct {
 
 // NewManager creates a new configuration manager
 func NewManager(configPath string) *Manager {
-	// If no path provided, use default (XDG standard)
 	if configPath == "" {
-		homeDir, err := os.UserHomeDir()
-		if err != nil {
-			// Fallback to current directory
-			configPath = ".config/linear/config.yaml"
-		} else {
-			configPath = filepath.Join(homeDir, ".config", "linear", "config.yaml")
-		}
+		configPath = configdir.Path("config.yaml")
 	}
 
 	return &Manager{
@@ -72,6 +68,29 @@ func NewManager(configPath string) *Manager {
 // Why this order: Environment variables allow secure credential injection
 // in CI/CD and containerized environments without modifying config files.
 func (m *Manager) Load() (*Config, error) {
+	cfg, exists, err := m.loadFile()
+	if err != nil {
+		return nil, err
+	}
+	if exists {
+		m.applyEnvironmentOverrides(cfg)
+	}
+	return cfg, nil
+}
+
+// Update changes the configuration file. Values from the environment are not
+// part of the change, so they never end up in the file.
+func (m *Manager) Update(change func(*Config)) error {
+	cfg, _, err := m.loadFile()
+	if err != nil {
+		return err
+	}
+	change(cfg)
+	return m.Save(cfg)
+}
+
+// loadFile reads defaults plus the file, and reports whether the file exists
+func (m *Manager) loadFile() (*Config, bool, error) {
 	// Create default config
 	// Why these defaults: "info" provides useful output without being verbose,
 	// 60s polling is frequent enough for updates without overloading the API
@@ -80,32 +99,29 @@ func (m *Manager) Load() (*Config, error) {
 		PollingInterval: "60s",
 		Workspaces:      make(map[string]WorkspaceConfig),
 	}
-	
+
 	// Check if config file exists with proper error handling
 	exists, err := m.ConfigExistsWithError()
 	if err != nil {
-		return nil, fmt.Errorf("failed to check config file existence: %w", err)
+		return nil, false, fmt.Errorf("failed to check config file existence: %w", err)
 	}
 	if !exists {
 		// File doesn't exist, return defaults
-		return cfg, nil
+		return cfg, false, nil
 	}
-	
+
 	// Read config file
 	data, err := os.ReadFile(m.configPath)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read config file: %w", err)
+		return nil, false, fmt.Errorf("failed to read config file: %w", err)
 	}
-	
+
 	// Parse YAML
 	if err := yaml.Unmarshal(data, cfg); err != nil {
-		return nil, fmt.Errorf("failed to parse config file: %w", err)
+		return nil, false, fmt.Errorf("failed to parse config file: %w", err)
 	}
-	
-	// Apply environment variable overrides
-	m.applyEnvironmentOverrides(cfg)
-	
-	return cfg, nil
+
+	return cfg, true, nil
 }
 
 // Save writes the configuration to file with secure permissions.
@@ -118,24 +134,17 @@ func (m *Manager) Load() (*Config, error) {
 // Why YAML: Human-readable format that's easy to edit manually,
 // supports comments, and handles complex nested structures well.
 func (m *Manager) Save(cfg *Config) error {
-	// Create directory if it doesn't exist
-	// 0700 ensures only the owner can access the config directory
-	dir := filepath.Dir(m.configPath)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return fmt.Errorf("failed to create config directory: %w", err)
-	}
-	
 	// Marshal config to YAML
 	data, err := yaml.Marshal(cfg)
 	if err != nil {
 		return fmt.Errorf("failed to marshal config: %w", err)
 	}
-	
+
 	// Write to file with secure permissions
-	if err := os.WriteFile(m.configPath, data, 0600); err != nil {
+	if err := fileutil.WritePrivate(m.configPath, data); err != nil {
 		return fmt.Errorf("failed to write config file: %w", err)
 	}
-	
+
 	return nil
 }
 
@@ -152,11 +161,11 @@ func (m *Manager) ConfigExistsWithError() (bool, error) {
 	if err == nil {
 		return true, nil
 	}
-	
+
 	if os.IsNotExist(err) {
 		return false, nil // File not existing is not an error
 	}
-	
+
 	// Other errors (permission denied, etc.) should be reported
 	return false, fmt.Errorf("failed to check config file: %w", err)
 }
@@ -167,17 +176,17 @@ func (m *Manager) applyEnvironmentOverrides(cfg *Config) {
 	if logLevel := os.Getenv("LOG_LEVEL"); logLevel != "" {
 		cfg.LogLevel = logLevel
 	}
-	
+
 	// Override log file
 	if logFile := os.Getenv("LOG_FILE"); logFile != "" {
 		cfg.LogFile = logFile
 	}
-	
+
 	// Override polling interval
 	if interval := os.Getenv("POLLING_INTERVAL"); interval != "" {
 		cfg.PollingInterval = interval
 	}
-	
+
 	// Override Linear credentials
 	if clientID := os.Getenv("LINEAR_CLIENT_ID"); clientID != "" {
 		cfg.Linear.ClientID = clientID
@@ -201,21 +210,21 @@ func (c *Config) Validate() error {
 	if !isValidLogLevel {
 		return fmt.Errorf("invalid log level: %s (must be one of: debug, info, warn, error)", c.LogLevel)
 	}
-	
+
 	// Validate polling interval
 	if _, err := time.ParseDuration(c.PollingInterval); err != nil {
 		return fmt.Errorf("invalid polling interval: %s", c.PollingInterval)
 	}
-	
+
 	// Validate workspaces - only check if credentials are provided
 	for name, ws := range c.Workspaces {
 		if ws.LinearClientID == "" || ws.LinearClientSecret == "" {
 			return fmt.Errorf("workspace '%s' missing Linear credentials", name)
 		}
 	}
-	
+
 	// Note: We allow empty global Linear credentials as users might only use workspace-specific ones
-	
+
 	return nil
 }
 
@@ -247,7 +256,7 @@ func (c *Config) GetLinearCredentials(workspace string) (clientID, clientSecret 
 			return ws.LinearClientID, ws.LinearClientSecret
 		}
 	}
-	
+
 	// Fall back to global credentials
 	return c.Linear.ClientID, c.Linear.ClientSecret
 }

@@ -1,8 +1,6 @@
 package cli
 
 import (
-	"fmt"
-
 	"github.com/joa23/linear-cli/internal/format"
 	"github.com/joa23/linear-cli/internal/service"
 	"github.com/spf13/cobra"
@@ -26,8 +24,11 @@ func newUsersCmd() *cobra.Command {
 }
 
 func newUsersListCmd() *cobra.Command {
-	var teamID string
-	var formatStr, outputType string
+	var (
+		team string
+		page pageFlags
+		out  outputFlags
+	)
 
 	cmd := &cobra.Command{
 		Use:   "list",
@@ -42,45 +43,25 @@ func newUsersListCmd() *cobra.Command {
   # Output as JSON
   linear users list --output json`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			deps, err := getDeps(cmd)
+			limit, err := validateAndNormalizeLimit(page.limit)
 			if err != nil {
 				return err
 			}
-
-			// Parse format flags
-			verbosity, err := format.ParseVerbosity(formatStr)
-			if err != nil {
-				return err
-			}
-			output, err := format.ParseOutputType(outputType)
-			if err != nil {
-				return err
-			}
-
-			filters := &service.UserFilters{
-				TeamID: teamID,
-				Limit:  50,
-			}
-
-			result, err := deps.Users.SearchWithOutput(filters, verbosity, output)
-			if err != nil {
-				return fmt.Errorf("failed to list users: %w", err)
-			}
-
-			fmt.Println(result)
-			return nil
+			return out.show(cmd, func(deps *Dependencies, verbosity format.Verbosity, output format.OutputType) (string, error) {
+				return deps.Users.Search(&service.UserFilters{TeamID: team, Limit: limit, After: page.after}, verbosity, output)
+			})
 		},
 	}
 
-	cmd.Flags().StringVar(&teamID, "team", "", TeamFlagDescription)
-	cmd.Flags().StringVarP(&formatStr, "format", "f", "compact", "Verbosity: minimal|compact|detailed|full")
-	cmd.Flags().StringVarP(&outputType, "output", "o", "text", "Output: text|json")
+	cmd.Flags().StringVar(&team, "team", "", TeamFlagDescription)
+	page.register(cmd, 50)
+	out.register(cmd, "compact")
 
 	return cmd
 }
 
 func newUsersGetCmd() *cobra.Command {
-	var formatStr, outputType string
+	var out outputFlags
 
 	cmd := &cobra.Command{
 		Use:   "get <user-id>",
@@ -93,41 +74,19 @@ func newUsersGetCmd() *cobra.Command {
   linear users get john@example.com --output json`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			userID := args[0]
-
-			deps, err := getDeps(cmd)
-			if err != nil {
-				return err
-			}
-
-			// Parse format flags
-			verbosity, err := format.ParseVerbosity(formatStr)
-			if err != nil {
-				return err
-			}
-			output, err := format.ParseOutputType(outputType)
-			if err != nil {
-				return err
-			}
-
-			result, err := deps.Users.GetWithOutput(userID, verbosity, output)
-			if err != nil {
-				return fmt.Errorf("failed to get user: %w", err)
-			}
-
-			fmt.Println(result)
-			return nil
+			return out.show(cmd, func(deps *Dependencies, verbosity format.Verbosity, output format.OutputType) (string, error) {
+				return deps.Users.Get(args[0], verbosity, output)
+			})
 		},
 	}
 
-	cmd.Flags().StringVarP(&formatStr, "format", "f", "full", "Verbosity: minimal|compact|detailed|full")
-	cmd.Flags().StringVarP(&outputType, "output", "o", "text", "Output: text|json")
+	out.register(cmd, "full")
 
 	return cmd
 }
 
 func newUsersMeCmd() *cobra.Command {
-	var formatStr, outputType string
+	var out outputFlags
 
 	cmd := &cobra.Command{
 		Use:   "me",
@@ -139,33 +98,13 @@ func newUsersMeCmd() *cobra.Command {
   # Output as JSON
   linear users me --output json`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			deps, err := getDeps(cmd)
-			if err != nil {
-				return err
-			}
-
-			// Parse format flags
-			verbosity, err := format.ParseVerbosity(formatStr)
-			if err != nil {
-				return err
-			}
-			output, err := format.ParseOutputType(outputType)
-			if err != nil {
-				return err
-			}
-
-			result, err := deps.Users.GetViewerWithOutput(verbosity, output)
-			if err != nil {
-				return fmt.Errorf("failed to get current user: %w", err)
-			}
-
-			fmt.Println(result)
-			return nil
+			return out.show(cmd, func(deps *Dependencies, verbosity format.Verbosity, output format.OutputType) (string, error) {
+				return deps.Users.GetViewer(verbosity, output)
+			})
 		},
 	}
 
-	cmd.Flags().StringVarP(&formatStr, "format", "f", "full", "Verbosity: minimal|compact|detailed|full")
-	cmd.Flags().StringVarP(&outputType, "output", "o", "text", "Output: text|json")
+	out.register(cmd, "full")
 
 	return cmd
 }

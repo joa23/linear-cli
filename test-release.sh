@@ -2,7 +2,7 @@
 set -e
 
 # Release Test Script for Linear CLI
-# Tests output formats (text/json) and verbosity levels against TEST team
+# Tests output formats (text/json) and verbosity levels against a live team (TEAM=QA ./test-release.sh)
 
 BINARY="./bin/linear"
 TEAM="${TEAM:-TEST}"
@@ -44,19 +44,19 @@ ISSUE1_OUTPUT=$($BINARY issues create "Test Issue 1: JSON/Text Output Test" \
     --team $TEAM \
     --priority 1 \
     --description "Testing new output formats with minimal verbosity")
-ISSUE1_ID=$(echo "$ISSUE1_OUTPUT" | grep -oE 'TEST-[0-9]+' | head -1)
+ISSUE1_ID=$(echo "$ISSUE1_OUTPUT" | grep -oE "$TEAM-[0-9]+" | head -1)
 
 ISSUE2_OUTPUT=$($BINARY issues create "Test Issue 2: Verbosity Levels" \
     --team $TEAM \
     --priority 2 \
     --description "Testing compact verbosity level")
-ISSUE2_ID=$(echo "$ISSUE2_OUTPUT" | grep -oE 'TEST-[0-9]+' | head -1)
+ISSUE2_ID=$(echo "$ISSUE2_OUTPUT" | grep -oE "$TEAM-[0-9]+" | head -1)
 
 ISSUE3_OUTPUT=$($BINARY issues create "Test Issue 3: Full Details" \
     --team $TEAM \
     --priority 3 \
     --description "Testing full verbosity with complete details")
-ISSUE3_ID=$(echo "$ISSUE3_OUTPUT" | grep -oE 'TEST-[0-9]+' | head -1)
+ISSUE3_ID=$(echo "$ISSUE3_OUTPUT" | grep -oE "$TEAM-[0-9]+" | head -1)
 
 echo "✓ Created issues: $ISSUE1_ID, $ISSUE2_ID, $ISSUE3_ID"
 echo ""

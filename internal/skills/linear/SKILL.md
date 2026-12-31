@@ -28,8 +28,24 @@ Without these skills, you're only using basic commands. Install them to unlock f
 
 When you run `linear auth login`, you choose:
 
-- **User mode**: `--assignee me` assigns to your personal Linear account
-- **Agent mode**: `--assignee me` assigns to the OAuth app (delegate), visible as a separate entity
+- **User mode**: you are a person. `--assignee me` means you.
+- **Agent mode**: you are an agent. `--delegate me` means you.
+
+**If you are told "you are agent X"**, act as X with `--agent X` on each command, unless `LINEAR_AGENT` is already set:
+```bash
+linear auth list                                         # Stored agents (* = selected)
+linear i list --delegate me --state Todo --agent builder # Pull your tickets
+linear i update CEN-123 --state "In Progress" --agent builder
+linear i comment CEN-123 -b "Done: ..." --agent builder  # Shows as builder in Linear
+```
+If the CLI says the agent is unknown, stop and tell the user. Do not use another login.
+
+## Assign and Delegate
+
+- **Assignee** = the person who owns the issue. **Delegate** = the agent who works on it.
+- `linear i assign CEN-123 <person|me|none>` and `linear i delegate CEN-123 <agent|me|none>`
+- Delegating keeps the owner. If there is no owner, you (or your configured owner) become the owner.
+- An agent cannot use `--assignee me`. Use `--delegate me`.
 
 Check current mode:
 ```bash
@@ -44,18 +60,27 @@ linear auth status   # Shows: Mode: User or Mode: Agent
 # Setup
 linear init                              # Set default team (.linear.yaml)
 linear onboard                           # Show teams, states, quick reference
-linear auth login|logout|status          # OAuth authentication (sets user/agent mode)
+linear auth login                         # Log in (sets user/agent mode); also: logout, status
+linear auth login --agent <name>         # Store a login for an agent
+linear auth list                         # List stored agents
 
 # Issues (alias: i)
 linear i list [flags]                    # List issues
 linear i get <ID>                        # Get details (CEN-123)
 linear i create <title> [flags]          # Create issue
 linear i update <ID> [flags]             # Update issue
+linear i assign <ID> <person>            # Set the owner (or none)
+linear i delegate <ID> <agent>           # Set the agent (or none)
 linear i comment <ID> -b "text"          # Add comment
 linear i react <ID> 👍                   # Add reaction
 
 # Projects (alias: p)
 linear p list [--mine]                   # List projects
+linear p comment <project> -b "text"     # Comment; --update --health at-risk posts a status update
+linear p updates <project>               # Status updates (also: comments, links)
+linear p link <project> <url> --title x  # Add a link
+linear m list -P <project>               # Milestones (also: get, create, update, delete)
+linear i update CEN-123 -m Beta          # Put an issue in a milestone of its project; 'none' clears
 linear p create <name> [flags]           # Create project
 
 # Documents (alias: docs)
@@ -115,7 +140,8 @@ linear cycles analyze --team CEN --output json > velocity.json
 **Supported commands:**
 - `issues list`, `issues get`
 - `cycles list`, `cycles get`, `cycles analyze`
-- `projects list`, `projects get`
+- `projects list`, `projects get`, `projects links`, `projects updates`, `projects comments`
+- `milestones list`, `milestones get`
 - `documents list`, `documents get`, `documents create`, `documents update`
 - `teams list`, `teams get`, `teams labels`, `teams states`
 - `users list`, `users get`, `users me`
@@ -167,7 +193,7 @@ linear deps --team CEN
 # Find issues with circular dependencies
 linear search --has-circular-deps --team CEN
 
-# Find deep dependency chains
+# Leave out issues that hold up a long chain of other issues
 linear search --max-depth 5 --team CEN
 ```
 
@@ -328,7 +354,7 @@ linear i update CEN-456 --cycle 66 --assignee alice@co.com
 linear search "authentication refactor" --team CEN
 
 # 2. Check what depends on foundation work
-linear search --depends-on CEN-100
+linear search --blocked-by CEN-100
 
 # 3. Link new issue to dependencies
 linear i create "Add JWT refresh" --depends-on CEN-100,CEN-101
@@ -343,7 +369,7 @@ linear deps --team CEN
 linear search --state Backlog --team CEN | grep -v "Blocked by"
 
 # 3. Work that unblocks the most
-linear search --blocking <critical-feature-id>
+linear search --blocks <critical-feature-id>
 ```
 
 ## Common Patterns
@@ -360,9 +386,6 @@ linear i list --labels bug --team CEN
 
 # Overdue issues
 linear i list --state "In Progress" --team CEN # Check due dates manually
-
-# Issues I created
-linear i list --creator me --team CEN
 ```
 
 ## Tips for LLMs
@@ -383,7 +406,8 @@ linear i list --creator me --team CEN
 - `-t, --team <KEY>` - Team (from init or manual)
 - `-s, --state <name>` - Workflow state
 - `-p, --priority <0-4>` - 0=none, 1=urgent, 2=high, 3=normal, 4=low
-- `-a, --assignee <email|me>` - Assign to user
+- `-a, --assignee <person|me|none>` - Person who owns the issue
+- `--delegate <agent|me|none>` - Agent who works on the issue
 - `-c, --cycle <number>` - Cycle number
 - `-P, --project <name>` - Project name
 - `-e, --estimate <points>` - Story points
@@ -400,9 +424,9 @@ linear i list --creator me --team CEN
 - `--blocked-by <ID>` - Issues blocked by this
 - `--blocks <ID>` - Issues that block this
 - `--has-blockers` - Any blockers
-- `--has-dependencies` - Any dependencies
+- `--has-dependencies` - Same as `--has-blockers`; finished issues do not count
 - `--has-circular-deps` - Circular dependency chains
-- `--max-depth <n>` - Max dependency depth
+- `--max-depth <n>` - Leave out issues that start a chain of more than n blocked issues
 - `-n, --limit <n>` - Results limit
 - `-f, --format <type>` - minimal, compact, full
 

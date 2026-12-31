@@ -38,14 +38,10 @@ Document references accept a UUID, a slug, or the full Linear document URL:
 
 func newDocumentsListCmd() *cobra.Command {
 	var (
-		project         string
-		issue           string
-		team            string
-		query           string
-		includeArchived bool
-		limit           int
-		formatStr       string
-		outputType      string
+		project, issue, team, query string
+		includeArchived             bool
+		page                        pageFlags
+		out                         outputFlags
 	)
 
 	cmd := &cobra.Command{
@@ -70,40 +66,23 @@ Filters combine with AND. Document bodies are not included; use 'documents get' 
   linear documents list --output json`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			deps, err := getDeps(cmd)
+			limit, err := validateAndNormalizeLimit(page.limit)
 			if err != nil {
 				return err
 			}
-
-			limit, err := validateAndNormalizeLimit(limit)
-			if err != nil {
-				return err
-			}
-			verbosity, err := format.ParseVerbosity(formatStr)
-			if err != nil {
-				return err
-			}
-			output, err := format.ParseOutputType(outputType)
-			if err != nil {
-				return err
-			}
-
-			result, err := deps.Documents.List(&service.DocumentListParams{
-				Project:         project,
-				Issue:           issue,
-				Team:            team,
-				Query:           query,
-				IncludeArchived: includeArchived,
-				Limit:           limit,
-				Verbosity:       verbosity,
-				OutputType:      output,
+			return out.show(cmd, func(deps *Dependencies, verbosity format.Verbosity, output format.OutputType) (string, error) {
+				return deps.Documents.List(&service.DocumentListParams{
+					Project:         project,
+					Issue:           issue,
+					Team:            team,
+					Query:           query,
+					IncludeArchived: includeArchived,
+					Limit:           limit,
+					After:           page.after,
+					Verbosity:       verbosity,
+					OutputType:      output,
+				})
 			})
-			if err != nil {
-				return err
-			}
-
-			fmt.Println(result)
-			return nil
 		},
 	}
 
@@ -112,15 +91,14 @@ Filters combine with AND. Document bodies are not included; use 'documents get' 
 	cmd.Flags().StringVarP(&team, "team", "t", "", "Filter by team key, name, or UUID")
 	cmd.Flags().StringVarP(&query, "query", "q", "", "Match title (case-insensitive substring)")
 	cmd.Flags().BoolVar(&includeArchived, "include-archived", false, "Include archived documents")
-	cmd.Flags().IntVarP(&limit, "limit", "n", DefaultLimit, "Maximum number of documents (max 250)")
-	cmd.Flags().StringVarP(&formatStr, "format", "f", "compact", "Verbosity: minimal|compact|detailed|full")
-	cmd.Flags().StringVarP(&outputType, "output", "o", "text", "Output: text|json")
+	page.register(cmd, DefaultLimit)
+	out.register(cmd, "compact")
 
 	return cmd
 }
 
 func newDocumentsGetCmd() *cobra.Command {
-	var formatStr, outputType string
+	var out outputFlags
 
 	cmd := &cobra.Command{
 		Use:   "get <id|slug|url>",
@@ -138,48 +116,23 @@ func newDocumentsGetCmd() *cobra.Command {
   linear documents get my-spec-abc123def456 --output json`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			deps, err := getDeps(cmd)
-			if err != nil {
-				return err
-			}
-
-			verbosity, err := format.ParseVerbosity(formatStr)
-			if err != nil {
-				return err
-			}
-			output, err := format.ParseOutputType(outputType)
-			if err != nil {
-				return err
-			}
-
-			result, err := deps.Documents.Get(args[0], verbosity, output)
-			if err != nil {
-				return err
-			}
-
-			fmt.Println(result)
-			return nil
+			return out.show(cmd, func(deps *Dependencies, verbosity format.Verbosity, output format.OutputType) (string, error) {
+				return deps.Documents.Get(args[0], verbosity, output)
+			})
 		},
 	}
 
-	cmd.Flags().StringVarP(&formatStr, "format", "f", "full", "Verbosity: minimal|compact|detailed|full")
-	cmd.Flags().StringVarP(&outputType, "output", "o", "text", "Output: text|json")
+	out.register(cmd, "full")
 
 	return cmd
 }
 
 func newDocumentsCreateCmd() *cobra.Command {
 	var (
-		title       string
-		content     string
-		contentFile string
-		project     string
-		issue       string
-		team        string
-		icon        string
-		color       string
-		formatStr   string
-		outputType  string
+		title, content, contentFile string
+		project, issue, team        string
+		icon, color                 string
+		out                         outputFlags
 	)
 
 	cmd := &cobra.Command{
@@ -202,20 +155,6 @@ default team. Pass --team together with --project to scope project name resoluti
   linear documents create --title "Team Charter" --team ENG`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			deps, err := getDeps(cmd)
-			if err != nil {
-				return err
-			}
-
-			output, err := format.ParseOutputType(outputType)
-			if err != nil {
-				return err
-			}
-			verbosity, err := format.ParseVerbosity(formatStr)
-			if err != nil {
-				return err
-			}
-
 			body, contentSet, err := readContentFlags(cmd, content, contentFile)
 			if err != nil {
 				return err
@@ -223,8 +162,7 @@ default team. Pass --team together with --project to scope project name resoluti
 
 			// Fall back to .linear.yaml defaults when no parent is given
 			if project == "" && issue == "" && team == "" {
-				project = GetDefaultProject()
-				if project == "" {
+				if project = GetDefaultProject(); project == "" {
 					team = GetDefaultTeam()
 				}
 			}
@@ -232,24 +170,20 @@ default team. Pass --team together with --project to scope project name resoluti
 				return fmt.Errorf("a parent is required: --project, --issue, or --team (or run 'linear init')")
 			}
 
-			result, err := deps.Documents.Create(&service.DocumentCreateParams{
-				Title:      title,
-				Content:    body,
-				ContentSet: contentSet,
-				Project:    project,
-				Issue:      issue,
-				Team:       team,
-				Icon:       icon,
-				Color:      color,
-				Verbosity:  verbosity,
-				OutputType: output,
+			return out.show(cmd, func(deps *Dependencies, verbosity format.Verbosity, output format.OutputType) (string, error) {
+				return deps.Documents.Create(&service.DocumentCreateParams{
+					Title:      title,
+					Content:    body,
+					ContentSet: contentSet,
+					Project:    project,
+					Issue:      issue,
+					Team:       team,
+					Icon:       icon,
+					Color:      color,
+					Verbosity:  verbosity,
+					OutputType: output,
+				})
 			})
-			if err != nil {
-				return err
-			}
-
-			fmt.Println(result)
-			return nil
 		},
 	}
 
@@ -261,8 +195,7 @@ default team. Pass --team together with --project to scope project name resoluti
 	cmd.Flags().StringVarP(&team, "team", "t", "", "Parent team key (or scope for --project name lookup)")
 	cmd.Flags().StringVar(&icon, "icon", "", "Icon name or emoji code (e.g., \"Rocket\" or \":eagle:\")")
 	cmd.Flags().StringVar(&color, "color", "", "Hex color (e.g., #4EA7FC)")
-	cmd.Flags().StringVarP(&formatStr, "format", "f", "compact", "Verbosity: minimal|compact|detailed|full")
-	cmd.Flags().StringVarP(&outputType, "output", "o", "text", "Output: text|json")
+	out.register(cmd, "compact")
 	cmd.MarkFlagRequired("title")
 
 	return cmd
@@ -270,16 +203,10 @@ default team. Pass --team together with --project to scope project name resoluti
 
 func newDocumentsUpdateCmd() *cobra.Command {
 	var (
-		title       string
-		content     string
-		contentFile string
-		project     string
-		issue       string
-		team        string
-		icon        string
-		color       string
-		formatStr   string
-		outputType  string
+		title, content, contentFile string
+		project, issue, team        string
+		icon, color                 string
+		out                         outputFlags
 	)
 
 	cmd := &cobra.Command{
@@ -301,59 +228,33 @@ Passing --project, --issue, or --team moves the document to that parent.
   linear documents update my-spec-abc123def456 --project "Platform" --team ENG`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			deps, err := getDeps(cmd)
-			if err != nil {
-				return err
-			}
-
-			output, err := format.ParseOutputType(outputType)
-			if err != nil {
-				return err
-			}
-			verbosity, err := format.ParseVerbosity(formatStr)
-			if err != nil {
-				return err
-			}
-
 			body, contentSet, err := readContentFlags(cmd, content, contentFile)
 			if err != nil {
 				return err
 			}
-
-			params := &service.DocumentUpdateParams{
-				Verbosity:  verbosity,
-				OutputType: output,
+			// An empty value is a valid change, so look at which flags were given
+			given := func(flag string, value *string) *string {
+				if cmd.Flags().Changed(flag) {
+					return value
+				}
+				return nil
 			}
-			flags := cmd.Flags()
-			if flags.Changed("title") {
-				params.Title = &title
+			params := &service.DocumentUpdateParams{
+				Title:   given("title", &title),
+				Icon:    given("icon", &icon),
+				Color:   given("color", &color),
+				Project: given("project", &project),
+				Issue:   given("issue", &issue),
+				Team:    given("team", &team),
 			}
 			if contentSet {
 				params.Content = &body
 			}
-			if flags.Changed("icon") {
-				params.Icon = &icon
-			}
-			if flags.Changed("color") {
-				params.Color = &color
-			}
-			if flags.Changed("project") {
-				params.Project = &project
-			}
-			if flags.Changed("issue") {
-				params.Issue = &issue
-			}
-			if flags.Changed("team") {
-				params.Team = &team
-			}
 
-			result, err := deps.Documents.Update(args[0], params)
-			if err != nil {
-				return err
-			}
-
-			fmt.Println(result)
-			return nil
+			return out.show(cmd, func(deps *Dependencies, verbosity format.Verbosity, output format.OutputType) (string, error) {
+				params.Verbosity, params.OutputType = verbosity, output
+				return deps.Documents.Update(args[0], params)
+			})
 		},
 	}
 
@@ -365,8 +266,7 @@ Passing --project, --issue, or --team moves the document to that parent.
 	cmd.Flags().StringVarP(&team, "team", "t", "", "Move to team key (or scope for --project name lookup)")
 	cmd.Flags().StringVar(&icon, "icon", "", "Icon name or emoji code")
 	cmd.Flags().StringVar(&color, "color", "", "Hex color")
-	cmd.Flags().StringVarP(&formatStr, "format", "f", "compact", "Verbosity: minimal|compact|detailed|full")
-	cmd.Flags().StringVarP(&outputType, "output", "o", "text", "Output: text|json")
+	out.register(cmd, "compact")
 
 	return cmd
 }

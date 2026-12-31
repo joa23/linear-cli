@@ -5,10 +5,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"fmt"
+	"github.com/joa23/linear-cli/internal/token"
 	"github.com/joa23/linear-cli/pkg/linear/core"
 	"github.com/joa23/linear-cli/pkg/linear/guidance"
-	"github.com/joa23/linear-cli/internal/token"
 	"image"
 	"image/jpeg"
 	"image/png"
@@ -218,20 +219,6 @@ content = linear_get_attachment(attachments[0].url, "base64")`)
 	return response, nil
 }
 
-// getAttachmentMetadata retrieves metadata for a specific attachment
-// Since Linear doesn't have a direct attachment(id:) query, we need to find it through issues
-func (ac *Client) getAttachmentMetadata(attachmentID string) (*core.Attachment, error) {
-	// For now, we'll create a basic attachment with just the ID
-	// The URL will be constructed or retrieved when we need to download
-	// This is a simplified approach - in a real implementation, we might cache
-	// attachment metadata from previous list operations
-	return &core.Attachment{
-		ID: attachmentID,
-		// URL will be set when we attempt download
-		// Other fields will be populated from HTTP headers during download
-	}, nil
-}
-
 // DownloadToTempFile downloads a private Linear URL with auth (adds Bearer header
 // automatically for uploads.linear.app URLs), saves content to a temp file, and
 // returns the file path. Uses Content-Disposition header to determine the original
@@ -369,55 +356,39 @@ func filenameFromDisposition(header string) string {
 	return ""
 }
 
+// extensions maps a MIME type to the usual file extension
+var extensions = map[string]string{
+	"image/png":        ".png",
+	"image/jpeg":       ".jpg",
+	"image/jpg":        ".jpg",
+	"image/gif":        ".gif",
+	"image/webp":       ".webp",
+	"image/svg+xml":    ".svg",
+	"application/pdf":  ".pdf",
+	"application/json": ".json",
+	"text/plain":       ".txt",
+	"text/csv":         ".csv",
+	"text/html":        ".html",
+	"text/xml":         ".xml",
+	"application/xml":  ".xml",
+	"application/zip":  ".zip",
+	"application/gzip": ".gz",
+	"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
+	"application/vnd.ms-excel": ".xls",
+	"application/vnd.openxmlformats-officedocument.wordprocessingml.document":   ".docx",
+	"application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
+	"application/x-tar": ".tar",
+	"video/mp4":         ".mp4",
+	"audio/mpeg":        ".mp3",
+}
+
 // extensionFromContentType returns a file extension (with dot) for a MIME type.
-func extensionFromContentType(ct string) string {
-	if idx := strings.Index(ct, ";"); idx != -1 {
-		ct = strings.TrimSpace(ct[:idx])
+func extensionFromContentType(contentType string) string {
+	mimeType, _, _ := strings.Cut(contentType, ";")
+	if extension, known := extensions[strings.TrimSpace(mimeType)]; known {
+		return extension
 	}
-	switch ct {
-	case "image/png":
-		return ".png"
-	case "image/jpeg", "image/jpg":
-		return ".jpg"
-	case "image/gif":
-		return ".gif"
-	case "image/webp":
-		return ".webp"
-	case "image/svg+xml":
-		return ".svg"
-	case "application/pdf":
-		return ".pdf"
-	case "application/json":
-		return ".json"
-	case "text/plain":
-		return ".txt"
-	case "text/csv":
-		return ".csv"
-	case "text/html":
-		return ".html"
-	case "text/xml", "application/xml":
-		return ".xml"
-	case "application/zip":
-		return ".zip"
-	case "application/gzip":
-		return ".gz"
-	case "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":
-		return ".xlsx"
-	case "application/vnd.ms-excel":
-		return ".xls"
-	case "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
-		return ".docx"
-	case "application/vnd.openxmlformats-officedocument.presentationml.presentation":
-		return ".pptx"
-	case "application/x-tar":
-		return ".tar"
-	case "video/mp4":
-		return ".mp4"
-	case "audio/mpeg":
-		return ".mp3"
-	default:
-		return ".bin"
-	}
+	return ".bin"
 }
 
 // ListAttachments queries all attachments for an issue.
@@ -426,7 +397,7 @@ func (ac *Client) ListAttachments(issueID string) ([]core.Attachment, error) {
 	const query = `
 		query IssueAttachments($id: String!) {
 			issue(id: $id) {
-				attachments(first: 50) {
+				attachments(first: 250) {
 					nodes {
 						id
 						url
@@ -634,7 +605,8 @@ func (ac *Client) downloadAttachmentWithRetry(url string, maxRetries int) ([]byt
 		}
 
 		// Check if error is retryable
-		if !ac.isRetryableError(err) {
+		var temporary temporaryError
+		if !errors.As(err, &temporary) {
 			return nil, "", 0, err
 		}
 
@@ -682,34 +654,14 @@ func (ac *Client) attemptDownload(url string) ([]byte, string, int64, error) {
 	if err != nil {
 		// Enhance error context for better debugging
 		if ctx.Err() == context.DeadlineExceeded {
-			return nil, "", 0, fmt.Errorf("download timeout after 30s: %w", err)
+			return nil, "", 0, temporaryError{fmt.Errorf("download timeout after 30s: %w", err)}
 		}
-		return nil, "", 0, fmt.Errorf("network error during download: %w", err)
+		return nil, "", 0, temporaryError{fmt.Errorf("network error during download: %w", err)}
 	}
 	defer resp.Body.Close()
 
-	// Handle various HTTP status codes
-	switch resp.StatusCode {
-	case http.StatusOK:
-		// Success case - continue to read content
-	case http.StatusNotFound:
-		return nil, "", 0, fmt.Errorf("attachment not found (404) - URL may have expired: %s", url)
-	case http.StatusForbidden:
-		return nil, "", 0, fmt.Errorf("access denied (403) - insufficient permissions for attachment: %s", url)
-	case http.StatusUnauthorized:
-		return nil, "", 0, fmt.Errorf("authentication required (401) - Linear token may be invalid")
-	case http.StatusTooManyRequests:
-		// Rate limited - this is retryable
-		retryAfter := resp.Header.Get("Retry-After")
-		if retryAfter != "" {
-			return nil, "", 0, fmt.Errorf("rate limited (429) - retry after %s seconds", retryAfter)
-		}
-		return nil, "", 0, fmt.Errorf("rate limited (429) - too many requests")
-	case http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
-		// Server errors - these are retryable
-		return nil, "", 0, fmt.Errorf("server error (%d) - Linear service temporarily unavailable", resp.StatusCode)
-	default:
-		return nil, "", 0, fmt.Errorf("download failed with status %d: %s", resp.StatusCode, resp.Status)
+	if err := checkDownloadStatus(resp, url); err != nil {
+		return nil, "", 0, err
 	}
 
 	// Limit content size to prevent memory issues
@@ -736,51 +688,29 @@ func (ac *Client) attemptDownload(url string) ([]byte, string, int64, error) {
 	return content, contentType, size, nil
 }
 
-// isRetryableError determines if an error should trigger a retry
-func (ac *Client) isRetryableError(err error) bool {
-	if err == nil {
-		return false
+// temporaryError marks a failed download that may work on the next attempt
+type temporaryError struct{ error }
+
+func (e temporaryError) Unwrap() error { return e.error }
+
+// checkDownloadStatus explains any answer other than 200
+func checkDownloadStatus(resp *http.Response, url string) error {
+	switch {
+	case resp.StatusCode == http.StatusOK:
+		return nil
+	case resp.StatusCode == http.StatusNotFound:
+		return fmt.Errorf("attachment not found (404) - URL may have expired: %s", url)
+	case resp.StatusCode == http.StatusForbidden:
+		return fmt.Errorf("access denied (403) - insufficient permissions for attachment: %s", url)
+	case resp.StatusCode == http.StatusUnauthorized:
+		return fmt.Errorf("authentication required (401) - Linear token may be invalid")
+	case resp.StatusCode == http.StatusTooManyRequests:
+		return temporaryError{fmt.Errorf("rate limited (429) - too many requests")}
+	case resp.StatusCode >= http.StatusInternalServerError:
+		return temporaryError{fmt.Errorf("server error (%d) - Linear service temporarily unavailable", resp.StatusCode)}
+	default:
+		return fmt.Errorf("download failed with status %d: %s", resp.StatusCode, resp.Status)
 	}
-
-	errStr := err.Error()
-
-	// Network errors are usually retryable
-	if strings.Contains(errStr, "network error") ||
-		strings.Contains(errStr, "timeout") ||
-		strings.Contains(errStr, "connection reset") ||
-		strings.Contains(errStr, "connection refused") {
-		return true
-	}
-
-	// Server errors are retryable
-	if strings.Contains(errStr, "server error") ||
-		strings.Contains(errStr, "rate limited") ||
-		strings.Contains(errStr, "service temporarily unavailable") {
-		return true
-	}
-
-	// URL expiration might be recoverable if we refresh the URL
-	if strings.Contains(errStr, "404") || strings.Contains(errStr, "not found") {
-		// In a full implementation, we could try to refresh the attachment URL
-		// by re-querying the issue's attachments
-		return false // For now, don't retry 404s as they likely won't resolve
-	}
-
-	// Permission and auth errors are not retryable
-	if strings.Contains(errStr, "403") ||
-		strings.Contains(errStr, "401") ||
-		strings.Contains(errStr, "access denied") ||
-		strings.Contains(errStr, "authentication required") {
-		return false
-	}
-
-	// Content too large errors are not retryable
-	if strings.Contains(errStr, "content too large") {
-		return false
-	}
-
-	// Default to not retryable for unknown errors
-	return false
 }
 
 // isImageContent checks if the content type represents an image

@@ -1,7 +1,6 @@
 package service
 
 import (
-	"encoding/json"
 	"fmt"
 
 	"github.com/joa23/linear-cli/internal/format"
@@ -36,29 +35,32 @@ func (s *LabelService) List(teamID string, verbosity format.Verbosity, outputTyp
 		return "", fmt.Errorf("failed to list labels: %w", err)
 	}
 
+	if outputType.IsJSON() {
+		return listAsJSON(labels)
+	}
 	if len(labels) == 0 {
 		return "No labels found.", nil
-	}
-
-	// JSON output
-	if outputType.IsJSON() {
-		data, err := json.MarshalIndent(labels, "", "  ")
-		if err != nil {
-			return "", fmt.Errorf("failed to marshal labels: %w", err)
-		}
-		return string(data), nil
 	}
 
 	// Text output
 	output := fmt.Sprintf("LABELS (%d)\n────────────────────────────────────────\n", len(labels))
 	for _, label := range labels {
-		output += fmt.Sprintf("  %-30s %s  %s\n", label.Name, label.Color, label.ID)
+		output += fmt.Sprintf("  %-30s %s  %s%s\n", label.Name, label.Color, label.ID, labelGroup(label))
 		if label.Description != "" {
 			output += fmt.Sprintf("    %s\n", label.Description)
 		}
 	}
 
 	return output, nil
+}
+
+// labelGroup names the group of a label. An issue can often have only one label
+// of a group.
+func labelGroup(label core.Label) string {
+	if label.Parent == nil {
+		return ""
+	}
+	return fmt.Sprintf("  (group: %s)", label.Parent.Name)
 }
 
 // errLabelMutationRequiresUser is returned when label mutations are attempted in agent mode

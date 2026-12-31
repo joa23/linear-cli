@@ -1,8 +1,6 @@
 package cli
 
 import (
-	"fmt"
-
 	"github.com/joa23/linear-cli/internal/format"
 	"github.com/spf13/cobra"
 )
@@ -26,7 +24,7 @@ func newTeamsCmd() *cobra.Command {
 }
 
 func newTeamsListCmd() *cobra.Command {
-	var formatStr, outputType string
+	var out outputFlags
 
 	cmd := &cobra.Command{
 		Use:   "list",
@@ -38,39 +36,19 @@ func newTeamsListCmd() *cobra.Command {
   # Output as JSON
   linear teams list --output json`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			deps, err := getDeps(cmd)
-			if err != nil {
-				return err
-			}
-
-			// Parse format flags
-			verbosity, err := format.ParseVerbosity(formatStr)
-			if err != nil {
-				return err
-			}
-			output, err := format.ParseOutputType(outputType)
-			if err != nil {
-				return err
-			}
-
-			result, err := deps.Teams.ListAllWithOutput(verbosity, output)
-			if err != nil {
-				return fmt.Errorf("failed to list teams: %w", err)
-			}
-
-			fmt.Println(result)
-			return nil
+			return out.show(cmd, func(deps *Dependencies, verbosity format.Verbosity, output format.OutputType) (string, error) {
+				return deps.Teams.ListAll(verbosity, output)
+			})
 		},
 	}
 
-	cmd.Flags().StringVarP(&formatStr, "format", "f", "compact", "Verbosity: minimal|compact|detailed|full")
-	cmd.Flags().StringVarP(&outputType, "output", "o", "text", "Output: text|json")
+	out.register(cmd, "compact")
 
 	return cmd
 }
 
 func newTeamsGetCmd() *cobra.Command {
-	var formatStr, outputType string
+	var out outputFlags
 
 	cmd := &cobra.Command{
 		Use:   "get <team-id>",
@@ -83,41 +61,19 @@ func newTeamsGetCmd() *cobra.Command {
   linear teams get CEN --output json`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			teamID := args[0]
-
-			deps, err := getDeps(cmd)
-			if err != nil {
-				return err
-			}
-
-			// Parse format flags
-			verbosity, err := format.ParseVerbosity(formatStr)
-			if err != nil {
-				return err
-			}
-			output, err := format.ParseOutputType(outputType)
-			if err != nil {
-				return err
-			}
-
-			result, err := deps.Teams.GetWithOutput(teamID, verbosity, output)
-			if err != nil {
-				return fmt.Errorf("failed to get team: %w", err)
-			}
-
-			fmt.Println(result)
-			return nil
+			return out.show(cmd, func(deps *Dependencies, verbosity format.Verbosity, output format.OutputType) (string, error) {
+				return deps.Teams.Get(args[0], verbosity, output)
+			})
 		},
 	}
 
-	cmd.Flags().StringVarP(&formatStr, "format", "f", "full", "Verbosity: minimal|compact|detailed|full")
-	cmd.Flags().StringVarP(&outputType, "output", "o", "text", "Output: text|json")
+	out.register(cmd, "full")
 
 	return cmd
 }
 
 func newTeamsLabelsCmd() *cobra.Command {
-	var formatStr, outputType string
+	var out outputFlags
 
 	cmd := &cobra.Command{
 		Use:   "labels <team-id>",
@@ -130,41 +86,19 @@ func newTeamsLabelsCmd() *cobra.Command {
   linear teams labels CEN --output json`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			teamID := args[0]
-
-			deps, err := getDeps(cmd)
-			if err != nil {
-				return err
-			}
-
-			// Parse format flags
-			verbosity, err := format.ParseVerbosity(formatStr)
-			if err != nil {
-				return err
-			}
-			output, err := format.ParseOutputType(outputType)
-			if err != nil {
-				return err
-			}
-
-			result, err := deps.Teams.GetLabelsWithOutput(teamID, verbosity, output)
-			if err != nil {
-				return fmt.Errorf("failed to get labels: %w", err)
-			}
-
-			fmt.Println(result)
-			return nil
+			return out.show(cmd, func(deps *Dependencies, verbosity format.Verbosity, output format.OutputType) (string, error) {
+				return deps.Teams.GetLabels(args[0], verbosity, output)
+			})
 		},
 	}
 
-	cmd.Flags().StringVarP(&formatStr, "format", "f", "compact", "Verbosity: minimal|compact|detailed|full")
-	cmd.Flags().StringVarP(&outputType, "output", "o", "text", "Output: text|json")
+	out.register(cmd, "compact")
 
 	return cmd
 }
 
 func newTeamsStatesCmd() *cobra.Command {
-	var formatStr, outputType string
+	var out outputFlags
 
 	cmd := &cobra.Command{
 		Use:   "states <team-id>",
@@ -177,35 +111,13 @@ func newTeamsStatesCmd() *cobra.Command {
   linear teams states CEN --output json`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			teamID := args[0]
-
-			deps, err := getDeps(cmd)
-			if err != nil {
-				return err
-			}
-
-			// Parse format flags
-			verbosity, err := format.ParseVerbosity(formatStr)
-			if err != nil {
-				return err
-			}
-			output, err := format.ParseOutputType(outputType)
-			if err != nil {
-				return err
-			}
-
-			result, err := deps.Teams.GetWorkflowStatesWithOutput(teamID, verbosity, output)
-			if err != nil {
-				return fmt.Errorf("failed to get workflow states: %w", err)
-			}
-
-			fmt.Println(result)
-			return nil
+			return out.show(cmd, func(deps *Dependencies, verbosity format.Verbosity, output format.OutputType) (string, error) {
+				return deps.Teams.GetWorkflowStates(args[0], verbosity, output)
+			})
 		},
 	}
 
-	cmd.Flags().StringVarP(&formatStr, "format", "f", "compact", "Verbosity: minimal|compact|detailed|full")
-	cmd.Flags().StringVarP(&outputType, "output", "o", "text", "Output: text|json")
+	out.register(cmd, "compact")
 
 	return cmd
 }

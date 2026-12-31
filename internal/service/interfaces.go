@@ -3,20 +3,16 @@ package service
 import (
 	"github.com/joa23/linear-cli/internal/format"
 	"github.com/joa23/linear-cli/pkg/linear/core"
+	"github.com/joa23/linear-cli/pkg/linear/milestones"
 )
 
 // IssueServiceInterface defines the contract for issue operations
 type IssueServiceInterface interface {
-	Get(identifier string, outputFormat format.Format) (string, error)
-	GetWithOutput(identifier string, verbosity format.Verbosity, outputType format.OutputType) (string, error)
-	Search(filters *SearchFilters) (string, error)
-	SearchWithOutput(filters *SearchFilters, verbosity format.Verbosity, outputType format.OutputType) (string, error)
-	ListAssigned(limit int, outputFormat format.Format) (string, error)
-	ListAssignedWithPagination(pagination *core.PaginationInput) (string, error)
+	Get(identifier string, verbosity format.Verbosity, outputType format.OutputType) (string, error)
+	Search(filters *SearchFilters, verbosity format.Verbosity, outputType format.OutputType) (string, error)
 	Create(input *CreateIssueInput, outputType format.OutputType) (string, error)
 	Update(identifier string, input *UpdateIssueInput) (string, error)
-	GetComments(identifier string) (string, error)
-	AddComment(identifier, body string) (string, error)
+	SetOwnership(identifier string, assignee, delegate *string, outputType format.OutputType) (string, error)
 	ReplyToComment(issueIdentifier, parentCommentID, body string) (*core.Comment, error)
 	AddReaction(targetID, emoji string) error
 	GetIssueID(identifier string) (string, error)
@@ -24,54 +20,54 @@ type IssueServiceInterface interface {
 
 // CycleServiceInterface defines the contract for cycle operations
 type CycleServiceInterface interface {
-	Get(cycleIDOrNumber string, teamID string, outputFormat format.Format) (string, error)
-	GetWithOutput(cycleIDOrNumber string, teamID string, verbosity format.Verbosity, outputType format.OutputType) (string, error)
-	Search(filters *CycleFilters) (string, error)
-	SearchWithOutput(filters *CycleFilters, verbosity format.Verbosity, outputType format.OutputType) (string, error)
+	Get(cycleIDOrNumber string, teamID string, verbosity format.Verbosity, outputType format.OutputType) (string, error)
+	Search(filters *CycleFilters, verbosity format.Verbosity, outputType format.OutputType) (string, error)
 	Create(input *CreateCycleInput) (string, error)
-	Analyze(input *AnalyzeInput) (string, error)
-	AnalyzeWithOutput(input *AnalyzeInput, verbosity format.Verbosity, outputType format.OutputType) (string, error)
+	Analyze(input *AnalyzeInput, verbosity format.Verbosity, outputType format.OutputType) (string, error)
 }
 
 // ProjectServiceInterface defines the contract for project operations
 type ProjectServiceInterface interface {
-	Get(projectID string) (string, error)
-	GetWithOutput(projectID string, verbosity format.Verbosity, outputType format.OutputType) (string, error)
-	ListAll(limit int) (string, error)
-	ListAllWithOutput(limit int, verbosity format.Verbosity, outputType format.OutputType) (string, error)
-	ListByTeam(teamID string, limit int) (string, error)
-	ListByTeamWithOutput(teamID string, limit int, verbosity format.Verbosity, outputType format.OutputType) (string, error)
-	ListUserProjects(limit int) (string, error)
-	ListUserProjectsWithOutput(limit int, verbosity format.Verbosity, outputType format.OutputType) (string, error)
+	Get(projectID string, verbosity format.Verbosity, outputType format.OutputType) (string, error)
+	Search(filters *ProjectFilters, verbosity format.Verbosity, outputType format.OutputType) (string, error)
 	Create(input *CreateProjectInput) (string, error)
 	Update(projectID string, input *UpdateProjectInput) (string, error)
+	ListLinks(in ProjectRef, outputType format.OutputType) (string, error)
+	AddLink(in ProjectRef, url, label string) (*core.ProjectLink, error)
+	DeleteLink(linkID string) error
+	ListUpdates(in ProjectRef, limit int, after string, outputType format.OutputType) (string, error)
+	PostUpdate(in ProjectRef, body, health string) (*core.ProjectUpdate, error)
+	ListComments(in ProjectRef) ([]core.Comment, error)
+	AddComment(in ProjectRef, body string) (*core.Comment, error)
+}
+
+// MilestoneServiceInterface defines the contract for milestone operations
+type MilestoneServiceInterface interface {
+	List(in ProjectRef, outputType format.OutputType) (string, error)
+	Get(nameOrID string, in ProjectRef, outputType format.OutputType) (string, error)
+	Create(in ProjectRef, fields milestones.Fields, outputType format.OutputType) (string, error)
+	Update(nameOrID string, in ProjectRef, fields milestones.Fields, outputType format.OutputType) (string, error)
+	Delete(nameOrID string, in ProjectRef) error
 }
 
 // SearchServiceInterface defines the contract for unified search
 type SearchServiceInterface interface {
-	Search(opts *SearchOptions) (string, error)
+	Search(opts *SearchOptions, verbosity format.Verbosity, outputType format.OutputType) (string, error)
 }
 
 // TeamServiceInterface defines the contract for team operations
 type TeamServiceInterface interface {
-	Get(identifier string) (string, error)
-	GetWithOutput(identifier string, verbosity format.Verbosity, outputType format.OutputType) (string, error)
-	ListAll() (string, error)
-	ListAllWithOutput(verbosity format.Verbosity, outputType format.OutputType) (string, error)
-	GetLabels(identifier string) (string, error)
-	GetLabelsWithOutput(identifier string, verbosity format.Verbosity, outputType format.OutputType) (string, error)
-	GetWorkflowStates(identifier string) (string, error)
-	GetWorkflowStatesWithOutput(identifier string, verbosity format.Verbosity, outputType format.OutputType) (string, error)
+	Get(identifier string, verbosity format.Verbosity, outputType format.OutputType) (string, error)
+	ListAll(verbosity format.Verbosity, outputType format.OutputType) (string, error)
+	GetLabels(identifier string, verbosity format.Verbosity, outputType format.OutputType) (string, error)
+	GetWorkflowStates(identifier string, verbosity format.Verbosity, outputType format.OutputType) (string, error)
 }
 
 // UserServiceInterface defines the contract for user operations
 type UserServiceInterface interface {
-	GetViewer() (string, error)
-	GetViewerWithOutput(verbosity format.Verbosity, outputType format.OutputType) (string, error)
-	Get(identifier string) (string, error)
-	GetWithOutput(identifier string, verbosity format.Verbosity, outputType format.OutputType) (string, error)
-	Search(filters *UserFilters) (string, error)
-	SearchWithOutput(filters *UserFilters, verbosity format.Verbosity, outputType format.OutputType) (string, error)
+	GetViewer(verbosity format.Verbosity, outputType format.OutputType) (string, error)
+	Get(identifier string, verbosity format.Verbosity, outputType format.OutputType) (string, error)
+	Search(filters *UserFilters, verbosity format.Verbosity, outputType format.OutputType) (string, error)
 	ResolveByName(name string) (string, error)
 }
 
@@ -99,4 +95,5 @@ var (
 	_ LabelServiceInterface      = (*LabelService)(nil)
 	_ TaskExportServiceInterface = (*TaskExportService)(nil)
 	_ DocumentServiceInterface   = (*DocumentService)(nil)
+	_ MilestoneServiceInterface  = (*MilestoneService)(nil)
 )

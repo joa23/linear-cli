@@ -5,13 +5,19 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/joa23/linear-cli/internal/token"
+	"github.com/joa23/linear-cli/internal/update"
 	"github.com/joa23/linear-cli/pkg/linear"
 	"github.com/spf13/cobra"
 )
 
 var (
 	verbose bool // global flag for verbose output
+
+	// agentFlag is the global --agent flag: the stored agent login to use
+	agentFlag string
+
+	// workspaceFlag is the global --workspace flag: the stored workspace to use
+	workspaceFlag string
 
 	// Version is set via ldflags at build time
 	Version = "dev"
@@ -65,12 +71,17 @@ Setup:
   init                         Initialize Linear for this project
   onboard                      Show setup status and quick reference
   auth login|logout|status     Manage authentication
+  auth login --agent <name>    Store a login for an agent
+  auth login --workspace <n>   Store a login for another workspace
+  auth list                    List stored agents and workspaces
 
 Issues (alias: i):
-  i list                       List your assigned issues
+  i list                       List issues in your team
   i get <ID>                   Get issue details (e.g., CEN-123)
   i create <title> [flags]     Create issue
   i update <ID> [flags]        Update issue
+  i assign <ID> <person>       Set the person who owns the issue (or none)
+  i delegate <ID> <agent>      Set the agent who works on the issue (or none)
   i comment <ID> [flags]       Add comment to issue
   i comments <ID>              List comments on issue
   i reply <ID> <COMMENT> [fl]  Reply to a comment
@@ -80,8 +91,8 @@ Issues (alias: i):
   i blocking <ID>              Show what this blocks
 
   Issue flags: -t team, -d description, -s state, -p priority (0-4),
-               -e estimate, -l labels, -c cycle, -P project, -a assignee,
-               --parent, --blocked-by, --depends-on, --attach, --due, --title
+               -e estimate, -l labels, -c cycle, -P project, -m milestone, -a assignee,
+               --delegate agent, --parent, --blocked-by, --depends-on, --attach, --due, --title
   Comment/Reply flags: -b body, --attach <file> (inline image embed)
 
 Projects (alias: p):
@@ -89,8 +100,16 @@ Projects (alias: p):
   p get <ID>                   Get project details
   p create <name> [flags]      Create project
   p update <ID> [flags]        Update project
+  p comment <project> -b text  Add a comment; with --update, a status update
+  p comments|updates <project> List comments or status updates
+  p link <project> <url>       Add a link (also: links, unlink)
 
   Project flags: -t team, -d description, -s state, -l lead, -n name
+
+Milestones (alias: m) — steps of a project:
+  m list -P <project>          List milestones
+  m get|delete <name>          Show or delete a milestone
+  m create|update <name>       Flags: -d description, --target-date, -n name (update)
 
 Cycles (alias: c):
   c list [--team <KEY>]        List cycles
@@ -142,7 +161,9 @@ Skills:
   skills install [--all]       Install skills to .claude/skills/
 
 Configuration:
-  Run 'linear init' to set a default team. Creates .linear.yaml.`,
+  Run 'linear init' to set a default team. Creates .linear.yaml.
+  Use --agent <name> or LINEAR_AGENT=<name> to act as a stored agent.
+  Use --workspace <name> or LINEAR_WORKSPACE=<name> for another workspace.`,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -157,6 +178,24 @@ Configuration:
 
 	// Global flags
 	rootCmd.PersistentFlags().BoolVar(&verbose, "verbose", false, "Enable verbose output")
+	agentFlag = ""
+	rootCmd.PersistentFlags().Var((*loginName)(&agentFlag), "agent", "Act as this stored agent; 'none' for your own login (default: $LINEAR_AGENT, then .linear.yaml)")
+
+	workspaceFlag = ""
+	rootCmd.PersistentFlags().Var((*loginName)(&workspaceFlag), "workspace", "Use your login in this stored workspace; 'none' for the default one (default: $LINEAR_WORKSPACE, then .linear.yaml)")
+
+	// Log in after flags are parsed, so that --agent is known
+	rootCmd.PersistentPreRunE = func(cmd *cobra.Command, args []string) error {
+		if !needsLogin(cmd) {
+			return nil
+		}
+		client, err := initializeClient()
+		if err != nil {
+			return err
+		}
+		cmd.SetContext(context.WithValue(cmd.Context(), dependenciesKey, NewDependencies(client)))
+		return nil
+	}
 
 	// Add subcommands - grouped logically
 	rootCmd.AddCommand(
@@ -170,6 +209,7 @@ Configuration:
 		// Resources
 		newIssuesCmd(),
 		newProjectsCmd(),
+		newMilestonesCmd(),
 		newCyclesCmd(),
 		newTeamsCmd(),
 		newUsersCmd(),
@@ -192,80 +232,49 @@ Configuration:
 	return rootCmd
 }
 
-// Execute runs the CLI with dependency injection
+// Execute runs the CLI
 func Execute() {
-	// Auth commands, help/version/completion, and a bare `linear` don't need
-	// client initialization
-	if isNoAuthInvocation(os.Args[1:]) {
-		rootCmd := NewRootCmd()
-		if err := rootCmd.Execute(); err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			os.Exit(1)
-		}
-		return
-	}
-
-	// Initialize client ONCE at startup for all other commands
-	client, err := initializeClient()
+	err := NewRootCmd().Execute()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
 	}
-
-	// Create dependency container
-	deps := NewDependencies(client)
-
-	// Inject into command context
-	ctx := context.WithValue(context.Background(), dependenciesKey, deps)
-
-	rootCmd := NewRootCmd()
-	rootCmd.SetContext(ctx)
-
-	if err := rootCmd.Execute(); err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+	// On stderr and after the result, so that JSON output stays clean
+	if notice := update.NewChecker(Version).Notice(); notice != "" {
+		fmt.Fprintf(os.Stderr, "\n%s\n", notice)
+	}
+	if err != nil {
 		os.Exit(1)
 	}
 }
 
-// isNoAuthInvocation reports whether this invocation must not require
-// credentials: auth subcommands (they handle their own client creation),
-// help/version/completion, `--help`/`-h`/`--version` anywhere (cobra shows
-// help/version regardless of position), and a bare `linear` (prints help).
-// Without this, `linear --help` on a machine with no stored token and no
-// LINEAR_API_KEY exits 1 with "not authenticated" instead of printing usage.
-func isNoAuthInvocation(args []string) bool {
-	if len(args) == 0 {
-		return true // bare `linear` prints help
+// needsLogin reports whether a command talks to Linear. The auth commands
+// handle their own login; bare `linear`, help and completion only print text.
+// Cobra handles --help and --version before this question comes up.
+func needsLogin(cmd *cobra.Command) bool {
+	if !cmd.HasParent() {
+		return false
 	}
-	// Help/version flags trigger cobra's help path from ANY position
-	// (`linear issues create --help` must not require auth either).
-	for _, arg := range args {
-		switch arg {
-		case "-h", "--help", "--version":
-			return true
-		}
+	top := cmd
+	for top.Parent().HasParent() {
+		top = top.Parent()
 	}
-	// Otherwise the first non-flag argument is the subcommand.
-	for _, arg := range args {
-		if len(arg) > 0 && arg[0] != '-' {
-			switch arg {
-			case "auth", "help", "version", "completion":
-				return true
-			}
-			return false
-		}
+	switch top.Name() {
+	case "auth", "help", "completion", cobra.ShellCompRequestCmd, cobra.ShellCompNoDescRequestCmd:
+		return false
 	}
-	return false
+	return true
 }
 
-// initializeClient creates and configures the Linear client
-// Loads token from disk and returns an authenticated client with refresh capability
+// initializeClient creates the Linear client for the selected login
 func initializeClient() (*linear.Client, error) {
-	return initializeClientWithTokenPath(token.GetDefaultTokenPath())
+	selected, err := selectedLogin()
+	if err != nil {
+		return nil, err
+	}
+	return selected.newClient()
 }
 
 // initializeClientWithTokenPath creates a Linear client from the given token path.
-// Extracted for testability — initializeClient delegates to this with the default path.
 func initializeClientWithTokenPath(tokenPath string) (*linear.Client, error) {
 	// Use the refresh-capable provider which automatically selects between
 	// static and refreshing token providers based on available credentials

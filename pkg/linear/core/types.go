@@ -31,6 +31,10 @@ func ParseResponseFormat(s string) (ResponseFormat, error) {
 	}
 }
 
+// NoUser is a filter value that finds issues where a role is empty:
+// no assignee, or no delegate.
+const NoUser = "none"
+
 // User represents a Linear user with full information
 type User struct {
 	ID          string `json:"id"`
@@ -42,6 +46,7 @@ type User struct {
 	Admin       bool   `json:"admin"`
 	CreatedAt   string `json:"createdAt"`
 	IsMe        bool   `json:"isMe"`
+	App         bool   `json:"app"` // true for agents (OAuth app users), false for people
 	Teams       []Team `json:"teams,omitempty"`
 }
 
@@ -58,6 +63,7 @@ func (u *User) UnmarshalJSON(data []byte) error {
 		Admin       bool            `json:"admin"`
 		CreatedAt   string          `json:"createdAt"`
 		IsMe        bool            `json:"isMe"`
+		App         bool            `json:"app"`
 		Teams       json.RawMessage `json:"teams,omitempty"`
 	}
 
@@ -75,6 +81,7 @@ func (u *User) UnmarshalJSON(data []byte) error {
 	u.Admin = alias.Admin
 	u.CreatedAt = alias.CreatedAt
 	u.IsMe = alias.IsMe
+	u.App = alias.App
 
 	// Handle teams - can be either direct array or nested object with nodes
 	if len(alias.Teams) > 0 {
@@ -101,14 +108,14 @@ func (u *User) UnmarshalJSON(data []byte) error {
 
 // Team represents a Linear team
 type Team struct {
-	ID                         string   `json:"id"`
-	Name                       string   `json:"name"`
-	Key                        string   `json:"key"`
-	Description                string   `json:"description"`
-	IssueEstimationType        string   `json:"issueEstimationType,omitempty"`        // notUsed, exponential, fibonacci, linear, tShirt
-	IssueEstimationAllowZero   bool     `json:"issueEstimationAllowZero,omitempty"`   // Whether 0 is allowed as estimate
-	IssueEstimationExtended    bool     `json:"issueEstimationExtended,omitempty"`    // Whether extended estimates are enabled
-	DefaultIssueEstimate       *float64 `json:"defaultIssueEstimate,omitempty"`       // Default estimate for new issues
+	ID                       string   `json:"id"`
+	Name                     string   `json:"name"`
+	Key                      string   `json:"key"`
+	Description              string   `json:"description"`
+	IssueEstimationType      string   `json:"issueEstimationType,omitempty"`      // notUsed, exponential, fibonacci, linear, tShirt
+	IssueEstimationAllowZero bool     `json:"issueEstimationAllowZero,omitempty"` // Whether 0 is allowed as estimate
+	IssueEstimationExtended  bool     `json:"issueEstimationExtended,omitempty"`  // Whether extended estimates are enabled
+	DefaultIssueEstimate     *float64 `json:"defaultIssueEstimate,omitempty"`     // Default estimate for new issues
 }
 
 // EstimateScale represents the available estimate values for a team
@@ -191,35 +198,41 @@ type WorkflowState struct {
 
 // Issue represents a Linear issue
 type Issue struct {
-	ID          string                 `json:"id"`
-	Identifier  string                 `json:"identifier"`
-	Title       string                 `json:"title"`
-	Description string                 `json:"description"`
+	ID          string `json:"id"`
+	Identifier  string `json:"identifier"`
+	Title       string `json:"title"`
+	Description string `json:"description"`
 	State       struct {
 		ID   string `json:"id"`
 		Name string `json:"name"`
 	} `json:"state"`
-	Project  *Project               `json:"project,omitempty"`
-	Creator  *User                  `json:"creator,omitempty"`
-	Assignee *User                  `json:"assignee,omitempty"`
-	Delegate *User                  `json:"delegate,omitempty"` // Agent user delegated to work on issue (OAuth apps)
-	Parent   *ParentIssue           `json:"parent,omitempty"`
-	Children ChildrenNodes          `json:"children,omitempty"`
-	Cycle    *CycleReference        `json:"cycle,omitempty"`
-	Labels   *LabelConnection       `json:"labels,omitempty"`
-	Metadata map[string]interface{} `json:"metadata,omitempty"`
-	Priority  *int                   `json:"priority,omitempty"`
-	Estimate  *float64               `json:"estimate,omitempty"`
-	DueDate   *string                `json:"dueDate,omitempty"`
-	CreatedAt string                 `json:"createdAt"`
-	UpdatedAt string                 `json:"updatedAt"`
-	URL       string                 `json:"url"`
-	
+	Project     *Project               `json:"project,omitempty"`
+	Creator     *User                  `json:"creator,omitempty"`
+	Assignee    *User                  `json:"assignee,omitempty"`
+	Delegate    *User                  `json:"delegate,omitempty"` // Agent user delegated to work on issue (OAuth apps)
+	Parent      *ParentIssue           `json:"parent,omitempty"`
+	Children    ChildrenNodes          `json:"children,omitempty"`
+	Cycle       *CycleReference        `json:"cycle,omitempty"`
+	Labels      *LabelConnection       `json:"labels,omitempty"`
+	Metadata    map[string]interface{} `json:"metadata,omitempty"`
+	Priority    *int                   `json:"priority,omitempty"`
+	Estimate    *float64               `json:"estimate,omitempty"`
+	DueDate     *string                `json:"dueDate,omitempty"`
+	CreatedAt   string                 `json:"createdAt"`
+	UpdatedAt   string                 `json:"updatedAt"`
+	StartedAt   *string                `json:"startedAt,omitempty"`
+	CompletedAt *string                `json:"completedAt,omitempty"`
+	CanceledAt  *string                `json:"canceledAt,omitempty"`
+	URL         string                 `json:"url"`
+
+	// ProjectMilestone is the step of the project that the issue belongs to
+	ProjectMilestone *ProjectMilestone `json:"projectMilestone,omitempty"`
+
 	// Attachment support
-	AttachmentCount int                    `json:"attachmentCount"`  // Total number of attachments
-	HasAttachments  bool                   `json:"hasAttachments"`   // Computed: AttachmentCount > 0
-	Attachments     *AttachmentConnection  `json:"attachments,omitempty"`
-	Comments        *CommentConnection     `json:"comments,omitempty"`
+	AttachmentCount int                   `json:"attachmentCount"` // Total number of attachments
+	HasAttachments  bool                  `json:"hasAttachments"`  // Computed: AttachmentCount > 0
+	Attachments     *AttachmentConnection `json:"attachments,omitempty"`
+	Comments        *CommentConnection    `json:"comments,omitempty"`
 }
 
 // AttachmentConnection represents a paginated collection of attachments
@@ -229,7 +242,14 @@ type AttachmentConnection struct {
 
 // CommentConnection represents a paginated collection of comments
 type CommentConnection struct {
-	Nodes []Comment `json:"nodes,omitempty"`
+	Nodes    []Comment `json:"nodes,omitempty"`
+	PageInfo *PageInfo `json:"pageInfo,omitempty"` // An issue comes with its first comments only
+}
+
+// PageInfo says whether a list has more results and where they start
+type PageInfo struct {
+	HasNextPage bool   `json:"hasNextPage"`
+	EndCursor   string `json:"endCursor"`
 }
 
 // IssueMinimal represents a minimal issue with only essential fields (~50 tokens)
@@ -255,10 +275,10 @@ type IssueCompact struct {
 		ID   string `json:"id"`
 		Name string `json:"name"`
 	} `json:"state"`
-	Assignee  *User    `json:"assignee,omitempty"`
-	Priority  *int     `json:"priority,omitempty"`
-	CreatedAt string   `json:"createdAt"`
-	UpdatedAt string   `json:"updatedAt"`
+	Assignee  *User  `json:"assignee,omitempty"`
+	Priority  *int   `json:"priority,omitempty"`
+	CreatedAt string `json:"createdAt"`
+	UpdatedAt string `json:"updatedAt"`
 	Parent    *struct {
 		ID         string `json:"id"`
 		Identifier string `json:"identifier"`
@@ -341,24 +361,24 @@ func (i *Issue) ToCompact() IssueCompact {
 // Attachment represents a file attachment on an issue
 // Based on Linear's GraphQL schema research
 type Attachment struct {
-	ID               string                 `json:"id"`
-	URL              string                 `json:"url"`
-	Title            string                 `json:"title"`
-	Subtitle         string                 `json:"subtitle,omitempty"`
-	Filename         string                 `json:"filename,omitempty"`        // From UploadFile if available
-	ContentType      string                 `json:"contentType,omitempty"`     // From UploadFile if available  
-	Size             int64                  `json:"size,omitempty"`            // From UploadFile if available
-	CreatedAt        string                 `json:"createdAt"`
-	UpdatedAt        string                 `json:"updatedAt"`
-	ArchivedAt       *string                `json:"archivedAt,omitempty"`
-	Creator          *User                  `json:"creator,omitempty"`
-	ExternalCreator  *ExternalUser          `json:"externalUserCreator,omitempty"`
-	Metadata         map[string]interface{} `json:"metadata,omitempty"`        // Custom metadata
-	Source           map[string]interface{} `json:"source,omitempty"`          // Source information
-	SourceType       string                 `json:"sourceType,omitempty"`
-	GroupBySource    bool                   `json:"groupBySource"`
-	Issue            *Issue                 `json:"issue,omitempty"`           // Parent issue
-	OriginalIssue    *Issue                 `json:"originalIssue,omitempty"`   // If moved/copied
+	ID              string                 `json:"id"`
+	URL             string                 `json:"url"`
+	Title           string                 `json:"title"`
+	Subtitle        string                 `json:"subtitle,omitempty"`
+	Filename        string                 `json:"filename,omitempty"`    // From UploadFile if available
+	ContentType     string                 `json:"contentType,omitempty"` // From UploadFile if available
+	Size            int64                  `json:"size,omitempty"`        // From UploadFile if available
+	CreatedAt       string                 `json:"createdAt"`
+	UpdatedAt       string                 `json:"updatedAt"`
+	ArchivedAt      *string                `json:"archivedAt,omitempty"`
+	Creator         *User                  `json:"creator,omitempty"`
+	ExternalCreator *ExternalUser          `json:"externalUserCreator,omitempty"`
+	Metadata        map[string]interface{} `json:"metadata,omitempty"` // Custom metadata
+	Source          map[string]interface{} `json:"source,omitempty"`   // Source information
+	SourceType      string                 `json:"sourceType,omitempty"`
+	GroupBySource   bool                   `json:"groupBySource"`
+	Issue           *Issue                 `json:"issue,omitempty"`         // Parent issue
+	OriginalIssue   *Issue                 `json:"originalIssue,omitempty"` // If moved/copied
 }
 
 // Document represents a Linear document attached to a project, issue, or team
@@ -406,28 +426,75 @@ type SubIssue struct {
 
 // ParentIssue represents a parent issue
 type ParentIssue struct {
-	ID          string                 `json:"id"`
-	Identifier  string                 `json:"identifier"`
-	Title       string                 `json:"title"`
-	Description string                 `json:"description"`
+	ID          string `json:"id"`
+	Identifier  string `json:"identifier"`
+	Title       string `json:"title"`
+	Description string `json:"description"`
 	State       struct {
 		ID   string `json:"id"`
 		Name string `json:"name"`
 	} `json:"state"`
-	Metadata    map[string]interface{} `json:"metadata,omitempty"`
+	Metadata map[string]interface{} `json:"metadata,omitempty"`
 }
 
 // Project represents a Linear project
 type Project struct {
 	ID          string                 `json:"id"`
 	Name        string                 `json:"name"`
-	Description string                 `json:"description"`         // Short description (255 char limit)
-	Content     string                 `json:"content,omitempty"`   // Long markdown content (no limit)
-	State       string                 `json:"state"`               // planned, started, completed, etc.
+	Description string                 `json:"description"`       // Short description (255 char limit)
+	Content     string                 `json:"content,omitempty"` // Long markdown content (no limit)
+	State       string                 `json:"state"`             // planned, started, completed, etc.
+	Status      *ProjectStatus         `json:"status,omitempty"`  // Named status; State is only its type
 	Issues      *IssueConnection       `json:"issues,omitempty"`
 	Metadata    map[string]interface{} `json:"metadata,omitempty"`
 	CreatedAt   string                 `json:"createdAt"`
 	UpdatedAt   string                 `json:"updatedAt"`
+}
+
+// ProjectStatus is a status that a workspace defines. Several statuses can have
+// the same type, such as "In Progress" and "Paused", which are both "started".
+type ProjectStatus struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Type string `json:"type"`
+}
+
+// StatusName returns the name of the status, or its type if the name is unknown
+func (p *Project) StatusName() string {
+	if p.Status != nil && p.Status.Name != "" {
+		return p.Status.Name
+	}
+	return p.State
+}
+
+// ProjectMilestone is a step of a project
+type ProjectMilestone struct {
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	TargetDate  *string  `json:"targetDate"`
+	Status      string   `json:"status"`   // unstarted, next, overdue or done
+	Progress    float64  `json:"progress"` // 0 to 1
+	Project     *Project `json:"project,omitempty"`
+}
+
+// ProjectLink is a link in a project's resources
+type ProjectLink struct {
+	ID        string `json:"id"`
+	URL       string `json:"url"`
+	Label     string `json:"label"`
+	CreatedAt string `json:"createdAt"`
+	Creator   *User  `json:"creator"`
+}
+
+// ProjectUpdate is a status update of a project
+type ProjectUpdate struct {
+	ID        string `json:"id"`
+	Body      string `json:"body"`
+	Health    string `json:"health"` // onTrack, atRisk or offTrack
+	URL       string `json:"url"`
+	CreatedAt string `json:"createdAt"`
+	User      *User  `json:"user"`
 }
 
 // IssueConnection represents the GraphQL connection for issues
@@ -457,29 +524,29 @@ type ProjectIssue struct {
 
 // Cycle represents a Linear cycle (sprint/iteration)
 type Cycle struct {
-	ID                         string   `json:"id"`
-	Name                       string   `json:"name"`
-	Number                     int      `json:"number"`
-	Description                string   `json:"description,omitempty"`
-	StartsAt                   string   `json:"startsAt"`
-	EndsAt                     string   `json:"endsAt"`
-	CompletedAt                *string  `json:"completedAt,omitempty"`
-	Progress                   float64  `json:"progress"`
-	Team                       *Team    `json:"team,omitempty"`
-	IsActive                   bool     `json:"isActive"`
-	IsFuture                   bool     `json:"isFuture"`
-	IsPast                     bool     `json:"isPast"`
-	IsNext                     bool     `json:"isNext"`
-	IsPrevious                 bool     `json:"isPrevious"`
-	ScopeHistory               []int    `json:"scopeHistory,omitempty"`
-	CompletedScopeHistory      []int    `json:"completedScopeHistory,omitempty"`
-	CompletedIssueCountHistory []int    `json:"completedIssueCountHistory,omitempty"`
-	InProgressScopeHistory     []int    `json:"inProgressScopeHistory,omitempty"`
-	IssueCountHistory          []int    `json:"issueCountHistory,omitempty"`
-	CreatedAt                  string   `json:"createdAt"`
-	UpdatedAt                  string   `json:"updatedAt"`
-	ArchivedAt                 *string  `json:"archivedAt,omitempty"`
-	AutoArchivedAt             *string  `json:"autoArchivedAt,omitempty"`
+	ID                         string  `json:"id"`
+	Name                       string  `json:"name"`
+	Number                     int     `json:"number"`
+	Description                string  `json:"description,omitempty"`
+	StartsAt                   string  `json:"startsAt"`
+	EndsAt                     string  `json:"endsAt"`
+	CompletedAt                *string `json:"completedAt,omitempty"`
+	Progress                   float64 `json:"progress"`
+	Team                       *Team   `json:"team,omitempty"`
+	IsActive                   bool    `json:"isActive"`
+	IsFuture                   bool    `json:"isFuture"`
+	IsPast                     bool    `json:"isPast"`
+	IsNext                     bool    `json:"isNext"`
+	IsPrevious                 bool    `json:"isPrevious"`
+	ScopeHistory               []int   `json:"scopeHistory,omitempty"`
+	CompletedScopeHistory      []int   `json:"completedScopeHistory,omitempty"`
+	CompletedIssueCountHistory []int   `json:"completedIssueCountHistory,omitempty"`
+	InProgressScopeHistory     []int   `json:"inProgressScopeHistory,omitempty"`
+	IssueCountHistory          []int   `json:"issueCountHistory,omitempty"`
+	CreatedAt                  string  `json:"createdAt"`
+	UpdatedAt                  string  `json:"updatedAt"`
+	ArchivedAt                 *string `json:"archivedAt,omitempty"`
+	AutoArchivedAt             *string `json:"autoArchivedAt,omitempty"`
 }
 
 // CycleMinimal represents a minimal cycle (~30 tokens)
@@ -539,6 +606,7 @@ func (c *Cycle) ToCompact() CycleCompact {
 
 // CycleFilter represents filter options for listing cycles
 type CycleFilter struct {
+	Name            string         `json:"name,omitempty"` // Part of the name, or the exact number
 	TeamID          string         `json:"teamId,omitempty"`
 	IsActive        *bool          `json:"isActive,omitempty"`
 	IsFuture        *bool          `json:"isFuture,omitempty"`
@@ -605,15 +673,15 @@ type CommentWithReplies struct {
 
 // Notification represents a Linear notification
 type Notification struct {
-	ID             string                `json:"id"`
-	Type           string                `json:"type"`
-	CreatedAt      string                `json:"createdAt"`
-	ReadAt         *string               `json:"readAt,omitempty"`
-	ArchivedAt     *string               `json:"archivedAt,omitempty"`
-	SnoozedUntilAt *string               `json:"snoozedUntilAt,omitempty"`
-	User           *User                 `json:"user,omitempty"`
-	Issue          *NotificationIssue    `json:"issue,omitempty"`
-	Comment        *NotificationComment  `json:"comment,omitempty"`
+	ID             string               `json:"id"`
+	Type           string               `json:"type"`
+	CreatedAt      string               `json:"createdAt"`
+	ReadAt         *string              `json:"readAt,omitempty"`
+	ArchivedAt     *string              `json:"archivedAt,omitempty"`
+	SnoozedUntilAt *string              `json:"snoozedUntilAt,omitempty"`
+	User           *User                `json:"user,omitempty"`
+	Issue          *NotificationIssue   `json:"issue,omitempty"`
+	Comment        *NotificationComment `json:"comment,omitempty"`
 }
 
 // NotificationIssue represents issue info in a notification
@@ -635,7 +703,8 @@ type IssueCreateInput struct {
 	Title       string
 	Description string
 	TeamID      string
-	AssigneeID  string
+	AssigneeID  string // Person who owns the issue
+	DelegateID  string // Agent who works on the issue
 	CycleID     string
 	DueDate     string
 	Estimate    *float64
@@ -643,6 +712,7 @@ type IssueCreateInput struct {
 	ParentID    string
 	Priority    *int
 	ProjectID   string
+	MilestoneID string // Milestone of the project
 	StateID     string
 }
 
@@ -651,17 +721,18 @@ type IssueCreateInput struct {
 type UpdateIssueInput struct {
 	Title       *string  `json:"title,omitempty"`
 	Description *string  `json:"description,omitempty"`
-	Priority    *int     `json:"priority,omitempty"`    // 0 = No priority, 1 = Urgent, 2 = High, 3 = Medium, 4 = Low
-	Estimate    *float64 `json:"estimate,omitempty"`    // Story points estimate
-	DueDate     *string  `json:"dueDate,omitempty"`     // ISO 8601 date format
-	StateID     *string  `json:"stateId,omitempty"`     // Workflow state ID
-	AssigneeID  *string  `json:"assigneeId,omitempty"`  // User ID to assign to (for human users)
-	DelegateID  *string  `json:"delegateId,omitempty"`  // Application ID to delegate to (for OAuth apps)
-	ProjectID   *string  `json:"projectId,omitempty"`   // Project ID to move issue to
-	ParentID    *string  `json:"parentId,omitempty"`    // Parent issue ID for sub-issues
-	TeamID      *string  `json:"teamId,omitempty"`      // Team ID to move issue to
-	CycleID     *string  `json:"cycleId,omitempty"`     // Cycle ID to move issue to
-	LabelIDs    []string `json:"labelIds,omitempty"`    // Label IDs to apply
+	Priority    *int     `json:"priority,omitempty"`           // 0 = No priority, 1 = Urgent, 2 = High, 3 = Medium, 4 = Low
+	Estimate    *float64 `json:"estimate,omitempty"`           // Story points estimate
+	DueDate     *string  `json:"dueDate,omitempty"`            // ISO 8601 date format
+	StateID     *string  `json:"stateId,omitempty"`            // Workflow state ID
+	AssigneeID  *string  `json:"assigneeId,omitempty"`         // User ID to assign to (for human users)
+	DelegateID  *string  `json:"delegateId,omitempty"`         // Application ID to delegate to (for OAuth apps)
+	ProjectID   *string  `json:"projectId,omitempty"`          // Project ID to move issue to
+	MilestoneID *string  `json:"projectMilestoneId,omitempty"` // Milestone of the project
+	ParentID    *string  `json:"parentId,omitempty"`           // Parent issue ID for sub-issues
+	TeamID      *string  `json:"teamId,omitempty"`             // Team ID to move issue to
+	CycleID     *string  `json:"cycleId,omitempty"`            // Cycle ID to move issue to
+	LabelIDs    []string `json:"labelIds,omitempty"`           // Label IDs to apply
 }
 
 // IssueFilter represents filter options for listing issues
@@ -671,12 +742,12 @@ type IssueFilter struct {
 	After string `json:"after,omitempty"` // Cursor for pagination
 
 	// Filters
-	StateIDs   []string `json:"stateIds,omitempty"`   // Filter by workflow state IDs
-	AssigneeID string   `json:"assigneeId,omitempty"` // Filter by assignee user ID
-	LabelIDs   []string `json:"labelIds,omitempty"`   // Filter by label IDs
+	StateIDs        []string `json:"stateIds,omitempty"`        // Filter by workflow state IDs
+	AssigneeID      string   `json:"assigneeId,omitempty"`      // Filter by assignee user ID
+	LabelIDs        []string `json:"labelIds,omitempty"`        // Filter by label IDs
 	ExcludeLabelIDs []string `json:"excludeLabelIds,omitempty"` // Exclude issues with these label IDs
-	ProjectID  string   `json:"projectId,omitempty"`  // Filter by project ID
-	TeamID     string   `json:"teamId,omitempty"`     // Filter by team ID
+	ProjectID       string   `json:"projectId,omitempty"`       // Filter by project ID
+	TeamID          string   `json:"teamId,omitempty"`          // Filter by team ID
 
 	// Date filters (ISO-8601 timestamps)
 	CreatedAfter  string `json:"createdAfter,omitempty"`  // Issues created on/after this timestamp
@@ -712,6 +783,9 @@ type IssueWithDetails struct {
 	Labels      []Label                 `json:"labels"`
 	Project     *Project                `json:"project,omitempty"`
 	Team        Team                    `json:"team"`
+	Delegate    *User                   `json:"delegate,omitempty"`
+	Estimate    *float64                `json:"estimate,omitempty"`
+	DueDate     *string                 `json:"dueDate,omitempty"`
 	Metadata    *map[string]interface{} `json:"metadata,omitempty"`
 }
 
@@ -755,12 +829,15 @@ type LabelConnection struct {
 
 // UserFilter represents filter options for listing users
 type UserFilter struct {
+	// Part of the full name, display name or email
+	Name string `json:"name,omitempty"`
+
 	// Filter by team membership
 	TeamID string `json:"teamId,omitempty"`
-	
+
 	// Filter by active status (nil means include all)
 	ActiveOnly *bool `json:"activeOnly,omitempty"`
-	
+
 	// Pagination
 	First int    `json:"first"`           // Number of items to fetch (default 50, max 250)
 	After string `json:"after,omitempty"` // Cursor for pagination
@@ -781,6 +858,9 @@ type IssueSearchFilters struct {
 	// Project filter
 	ProjectID string `json:"projectId,omitempty"`
 
+	// Milestone filter: the ID of a project milestone
+	MilestoneID string `json:"milestoneId,omitempty"`
+
 	// Identifier filter (e.g., "CEN-123")
 	Identifier string `json:"identifier,omitempty"`
 
@@ -788,11 +868,14 @@ type IssueSearchFilters struct {
 	StateIDs []string `json:"stateIds,omitempty"`
 
 	// Label filters
-	LabelIDs []string `json:"labelIds,omitempty"`
+	LabelIDs        []string `json:"labelIds,omitempty"`
 	ExcludeLabelIDs []string `json:"excludeLabelIds,omitempty"`
 
-	// Assignee filter
+	// Assignee filter: a user ID, or NoUser for issues without an owner
 	AssigneeID string `json:"assigneeId,omitempty"`
+
+	// Delegate filter: an agent's user ID, or NoUser for issues without an agent
+	DelegateID string `json:"delegateId,omitempty"`
 
 	// Cycle filter
 	CycleID string `json:"cycleId,omitempty"`
@@ -803,14 +886,23 @@ type IssueSearchFilters struct {
 	// Text search
 	SearchTerm string `json:"searchTerm,omitempty"`
 
+	// Only these issues, or all but these issues (IDs, not identifiers)
+	IDs        []string `json:"ids,omitempty"`
+	ExcludeIDs []string `json:"excludeIds,omitempty"`
+
+	// Only issues that another issue blocks
+	Blocked bool `json:"blocked,omitempty"`
+
 	// Include archived issues
 	IncludeArchived bool `json:"includeArchived,omitempty"`
 
 	// Date filters
-	CreatedAfter  string `json:"createdAfter,omitempty"`
-	CreatedBefore string `json:"createdBefore,omitempty"`
-	UpdatedAfter  string `json:"updatedAfter,omitempty"`
-	UpdatedBefore string `json:"updatedBefore,omitempty"`
+	CreatedAfter    string `json:"createdAfter,omitempty"`
+	CreatedBefore   string `json:"createdBefore,omitempty"`
+	UpdatedAfter    string `json:"updatedAfter,omitempty"`
+	UpdatedBefore   string `json:"updatedBefore,omitempty"`
+	CompletedAfter  string `json:"completedAfter,omitempty"`
+	CompletedBefore string `json:"completedBefore,omitempty"`
 
 	// Sorting
 	OrderBy string `json:"orderBy,omitempty"` // Sort field: "createdAt", "updatedAt"
@@ -832,11 +924,11 @@ type IssueSearchResult struct {
 
 // BatchIssueUpdate represents update fields for batch operations
 type BatchIssueUpdate struct {
-	StateID     string   `json:"stateId,omitempty"`
-	AssigneeID  string   `json:"assigneeId,omitempty"`
-	LabelIDs    []string `json:"labelIds,omitempty"`
-	Priority    *int     `json:"priority,omitempty"`
-	ProjectID   string   `json:"projectId,omitempty"`
+	StateID    string   `json:"stateId,omitempty"`
+	AssigneeID string   `json:"assigneeId,omitempty"`
+	LabelIDs   []string `json:"labelIds,omitempty"`
+	Priority   *int     `json:"priority,omitempty"`
+	ProjectID  string   `json:"projectId,omitempty"`
 }
 
 // BatchIssueUpdateResult represents the result of a batch update operation
@@ -874,14 +966,14 @@ type IssueRelationConnection struct {
 
 // IssueWithRelations extends Issue with relation information
 type IssueWithRelations struct {
-	ID               string                  `json:"id"`
-	Identifier       string                  `json:"identifier"`
-	Title            string                  `json:"title"`
-	State            struct {
+	ID         string `json:"id"`
+	Identifier string `json:"identifier"`
+	Title      string `json:"title"`
+	State      struct {
 		ID   string `json:"id"`
 		Name string `json:"name"`
 	} `json:"state"`
-	Project          *struct {
+	Project *struct {
 		ID   string `json:"id"`
 		Name string `json:"name"`
 	} `json:"project"`

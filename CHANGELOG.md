@@ -5,7 +5,83 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.12.0] - 2026-12-30
+
+### Changed
+
+- **Breaking for agents:** `--assignee` now accepts only people. An agent that used `--assignee me` must use `--delegate me`; the error says so. Nothing changes for `--assignee me` when you are logged in as a person.
+- Assigning an agent no longer removes the owner of the issue. Delegating an issue without an owner makes you the owner, or the owner configured for the agent.
+- Issue text shows both the assignee and the delegate. It showed only one before.
+- Go library: `Client.AssignIssue` and `Client.UpdateIssue` return an error if the assignee is an agent, instead of setting the delegate. Set `DelegateID`.
+
+### Added
+
+- `issues assign` and `issues delegate` set the person who owns an issue and the agent who works on it.
+- `--delegate` on `issues list`, `issues create`, `issues update` and `search`. `none` works for `--assignee` and `--delegate`.
+- Named agents: `auth login --agent <name>` stores any number of agent logins without a browser. Select one with `--agent`, `LINEAR_AGENT`, or `agent:` in `.linear.yaml`. `auth list` shows them.
+- A notice when a newer version is available, at most once a day. `LINEAR_NO_UPDATE_CHECK=1` turns it off.
+- `--completed-after` and `--completed-before` on `issues list` and `search`. JSON shows `completedAt`; the detailed form also shows `startedAt` and `canceledAt`. Compact JSON now has the label names. (#53)
+- `--project none`, `--cycle none`, `--parent none` and `--due none` clear a field on `issues update`. On `issues create`, `--project none` ignores the folder's default project. (#64)
+- `projects list --status` finds projects by status name or type. Project output shows the status name, such as "Paused"; JSON has it in `status`, and `state` is still the type. (#62, thanks @FelixLisczyk)
+- `--content` on `projects create` and `projects update` writes the project's document, which has no length limit. (#69, thanks @torarnv)
+- Project milestones: `milestones list|get|create|update|delete`, and `--milestone` on `issues list`, `issues create`, `issues update` and `search`. (#57, thanks @martin-piliar)
+- Several Linear workspaces: `linear auth login --workspace work`, then `--workspace work`, `LINEAR_WORKSPACE=work` or `workspace: work` in `.linear.yaml`. `auth list` shows them. (#2, #43, thanks @jzillmann)
+- The settings folder follows `XDG_CONFIG_HOME`. An earlier login in `~/.config/linear` still works. (#43)
+- Project links: `projects link`, `projects links`, `projects unlink`. (#65, asked by @torarnv)
+- Project comments and status updates: `projects comment`, `projects comment --update --health at-risk`, `projects comments`, `projects updates`. (#66, asked by @torarnv)
+- `issues update --labels none` removes all labels, and label lists show the group of a label. (#63, thanks @FelixLisczyk)
+- `issues comments --output json`, with the parent of each reply. (#76, thanks @FelixLisczyk)
+- `users list --limit`. The list stopped at 50 without a word.
+
+### Fixed
+
+- `projects update --state started` could set a project to "Paused", because Linear has several statuses of the type "started". `--state` now takes a status name. A type still works if only one status has it; else the error lists the names.
+- `issues update` moved an issue to the default project of the folder, even without `--project`.
+- JSON shows an empty list as `[]`, not as `null`, for labels, children, attachments and comments. `null` means that the command did not load them. (#74, thanks @FelixLisczyk)
+- A team could not be found by its ID, and teams after the first 50 not at all. (#71, #72, thanks @TheRealAlexV)
+- `issues get --output json` cut comments at 200 characters and removed their Markdown, and stopped at 50 comments. (#76, thanks @FelixLisczyk)
+- Errors show Linear's explanation, such as "description must be shorter than or equal to 255 characters", instead of a piece of our request. (#63, #69)
+- `projects create` sends all fields at once, so a failure cannot leave a half-filled project.
+- Agents could not find issues delegated to them: `issues list` checked only the assignee.
+- `--assignee none` searched for a user named "none". (#46)
+- Users are found by full name as well as by handle, ignoring upper and lower case. An exact match wins over partial ones.
+- `issues list` and `search` never returned the delegate of an issue.
+- `linear init` no longer removes other settings from `.linear.yaml`.
+- Login files are replaced in one step, so parallel sessions never read a half-written file.
+- `issues update` moved an issue to the default team in `.linear.yaml`. Only an explicit `--team` moves it now.
+- `issues update --remove-labels` could not remove the last label.
+- `cycles analyze --assignee` counted the whole team's points in cycles where the person had no issues.
+- `search` with a dependency filter ignored `--output json`, `--exclude-labels`, `--created-*` and `--format`.
+- `search --priority 0` ignored the filter. `--priority` also accepts names such as `high`.
+- `cycles analyze` had the conservative and the optimistic plan the wrong way round. The conservative plan is now the smaller one. This also changes `GenerateCapacityRecommendation` in the Go library.
+- `cycles analyze --output json` printed text. Empty label and state lists did too.
+- A change that lost its connection was sent again, which could create an issue or comment twice. It now fails and tells you to check Linear first, for every kind of lost connection. (#77, reported by @VisarDomi)
+- `search --has-blockers`, `--has-dependencies`, `--has-circular-deps`, `--max-depth`, `--blocked-by` and `--blocks` looked only at the first page of issues. They now check the whole team. Only open issues count.
+- `search <text> --type cycles|projects|users|all` ignored the text. `--type all --output json` is now one JSON object.
+- `deps` drew all issues at the same level instead of as a tree, and `deps --team` read only the first page.
+- Lists named a next-page command that did not exist. `--after` now works on `issues list`, `search`, `cycles list`, `users list` and `documents list`.
+- `issues list --sort` ignored unknown values. They are now an error.
+- `issues comments` cut each comment at 200 characters. It shows the full text, oldest first. The documented `--last` flag now exists.
+- `issues comment` and `issues reply` said they read stdin without a flag, but they did not. Use `--body -`.
+- Shortened titles could cut an umlaut or emoji in half.
+- `issues blocked-by`, `issues blocking` and `issues dependencies` did not read Linear's links and answered "none" for blocked issues. (#68, reported by @torarnv)
+- If `issues create` cannot add a `--blocked-by` or `--depends-on` link, the error names the created issue, so it is not created a second time.
+- `tasks export` left out blockers without a word when it could not read them.
+- The skills and the README showed flags that do not exist. A test now checks every example.
+- `cycles analyze --assignee` read only the first 100 issues of a cycle, so the points of a person were too low in larger cycles. `--count` above 100 is now an error; it silently became 10.
+- `cycles analyze --assignee` counted issues without an estimate as 0 points, but the team analysis counts them as 1. Both count 1 now.
+- `--cycle next` is documented but did not exist.
+- `projects list`, team lists and label lists stopped without a word. Projects now have `--after`; teams and labels are read completely.
+- With `--output json`, a list that has more results says so on stderr. The JSON does not change. (#54)
+- Two sessions that renew the same expired login at once no longer break each other.
+- Users are found by email in upper or lower case. `--labels` also accepts label IDs.
+- `projects list --mine` no longer shows an issue count. It counted at most 50 issues, of all people.
+- `issues react` always failed. It works now for issues and comments.
+- `issues comments` stopped at 50 comments. It reads all of them.
+- `--cycle current` is documented but did not exist. A cycle such as "2026 planning" was read as cycle number 2026, and an exact cycle name lost to longer names.
+- Projects and cycles are found by name in the whole team, not only among the first 100.
+- `issues list --output json` left out the estimate and the due date. (#73, reported by @FelixLisczyk)
+- Go library: `BatchUpdateIssues` and sorting in `ListAllIssues` always failed. `ListAllIssues` ignored date and excluded-label filters when they stood alone. `GetUser` found only the first 250 users. An empty ID in `UpdateIssueInput` clears the field.
 
 ## [1.11.0] - 2026-09-13
 

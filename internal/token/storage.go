@@ -3,8 +3,9 @@ package token
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/joa23/linear-cli/internal/configdir"
+	"github.com/joa23/linear-cli/internal/fileutil"
 	"os"
-	"path/filepath"
 	"time"
 )
 
@@ -50,17 +51,10 @@ func (s *Storage) SaveToken(token string) error {
 		return fmt.Errorf("invalid token: %w", err)
 	}
 
-	// Ensure directory exists with secure permissions
-	// 0700 = rwx------ (only owner can read, write, or access directory)
-	dir := filepath.Dir(s.tokenPath)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return fmt.Errorf("failed to create token directory: %w", err)
-	}
-
 	// Write token with secure permissions
 	// 0600 = rw------- (only owner can read or write the file)
-	// WriteFile is atomic - it writes to a temp file then renames
-	if err := os.WriteFile(s.tokenPath, []byte(sanitized), 0600); err != nil {
+	// WritePrivate is atomic - it writes to a temp file then renames
+	if err := fileutil.WritePrivate(s.tokenPath, []byte(sanitized)); err != nil {
 		return fmt.Errorf("failed to write token file: %w", err)
 	}
 
@@ -129,39 +123,14 @@ func (s *Storage) DeleteToken() error {
 	return nil
 }
 
-// GetDefaultTokenPath returns the default path for storing tokens.
-//
-// Token location strategy:
-// - Primary: ~/.config/linear/token (XDG standard)
-// - Fallback: .config/linear/token (current directory)
-//
-// Why home directory: Tokens are user-specific credentials. Storing them
-// in the home directory ensures they're not accidentally committed to
-// version control and are isolated per user on multi-user systems.
+// GetDefaultTokenPath returns where your default login is stored
 func GetDefaultTokenPath() string {
-	homeDir, err := os.UserHomeDir()
-	if err != nil {
-		// Fallback to current directory if home dir unavailable
-		// This might happen in restricted environments or containers
-		return ".config/linear/token"
-	}
-
-	return filepath.Join(homeDir, ".config", "linear", "token")
+	return configdir.Path("token")
 }
 
-// LoadTokenWithFallback loads token from default location with env var fallback
-func LoadTokenWithFallback() string {
-	// Try to load from default token storage
-	storage := NewStorage(GetDefaultTokenPath())
-	if storage.TokenExists() {
-		token, err := storage.LoadToken()
-		if err == nil && token != "" {
-			return token
-		}
-	}
-
-	// Fall back to environment variables
-	return LoadTokenFromEnv()
+// GetWorkspaceTokenPath returns where your login in a named workspace is stored
+func GetWorkspaceTokenPath(workspace string) string {
+	return configdir.Path("workspaces", workspace, "token")
 }
 
 // LoadTokenFromEnv loads a Linear token from environment variables.
@@ -179,12 +148,6 @@ func (s *Storage) SaveTokenData(data *TokenData) error {
 		data.RefreshToken = SanitizeToken(data.RefreshToken)
 	}
 
-	// Ensure directory exists with secure permissions
-	dir := filepath.Dir(s.tokenPath)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return fmt.Errorf("failed to create token directory: %w", err)
-	}
-
 	// Marshal to JSON with indentation for human readability
 	jsonData, err := json.MarshalIndent(data, "", "  ")
 	if err != nil {
@@ -192,7 +155,7 @@ func (s *Storage) SaveTokenData(data *TokenData) error {
 	}
 
 	// Write with secure permissions (0600 = rw-------)
-	if err := os.WriteFile(s.tokenPath, jsonData, 0600); err != nil {
+	if err := fileutil.WritePrivate(s.tokenPath, jsonData); err != nil {
 		return fmt.Errorf("failed to write token file: %w", err)
 	}
 

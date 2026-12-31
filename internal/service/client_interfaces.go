@@ -27,9 +27,11 @@ type IssueClientOperations interface {
 	// Resolver operations
 	ResolveTeamIdentifier(keyOrName string) (string, error)
 	ResolveUserIdentifier(nameOrEmail string) (*linear.ResolvedUser, error)
+	AgentOwner() string // owner configured for the logged-in agent, or ""
 	ResolveCycleIdentifier(numberOrNameOrID, teamID string) (string, error)
 	ResolveLabelIdentifier(labelName, teamID string) (string, error)
 	ResolveProjectIdentifier(nameOrID, teamID string) (string, error)
+	ResolveMilestoneIdentifier(nameOrID, projectID string) (string, error)
 
 	// Relation operations
 	CreateRelation(issueID, relatedIssueID string, relationType core.IssueRelationType) error
@@ -68,8 +70,10 @@ type ProjectClientOperations interface {
 	// Resolver operations
 	ResolveTeamIdentifier(keyOrName string) (string, error)
 	ResolveUserIdentifier(nameOrEmail string) (*linear.ResolvedUser, error)
+	ResolveProjectIdentifier(nameOrID, teamID string) (string, error)
 
 	// Sub-client access (Phase 2 - use sub-clients directly)
+	CommentClient() *comments.Client
 	ProjectClient() *projects.Client
 	TeamClient() *teams.Client
 }
@@ -99,6 +103,7 @@ type SearchClientOperations interface {
 	ResolveCycleIdentifier(numberOrNameOrID, teamID string) (string, error)
 	ResolveLabelIdentifier(labelName, teamID string) (string, error)
 	ResolveProjectIdentifier(nameOrID, teamID string) (string, error)
+	ResolveMilestoneIdentifier(nameOrID, projectID string) (string, error)
 
 	// Sub-client access (Phase 2 - use sub-clients directly)
 	IssueClient() *issues.Client

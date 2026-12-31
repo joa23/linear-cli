@@ -1,8 +1,10 @@
 package core
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -77,6 +79,19 @@ type GraphQLError struct {
 	Extensions map[string]interface{} // Additional error context from the API
 }
 
+// newGraphQLError adds Linear's explanation to its message, which alone can be
+// as vague as "Argument Validation Error"
+func newGraphQLError(message string, extensions json.RawMessage) *GraphQLError {
+	err := &GraphQLError{Message: message}
+	if json.Unmarshal(extensions, &err.Extensions) != nil {
+		return err // no details, or not in the form we know
+	}
+	if detail, _ := err.Extensions["userPresentableMessage"].(string); detail != "" && !strings.Contains(message, detail) {
+		err.Message = strings.TrimSuffix(message, ".") + ": " + detail
+	}
+	return err
+}
+
 // Error implements the error interface for GraphQLError
 func (e *GraphQLError) Error() string {
 	// Check if there's a code in extensions
@@ -145,25 +160,14 @@ func GetRetryAfter(err error) time.Duration {
 
 // Helper functions for validation
 
-// validateNonEmptyString validates that a string is not empty
-func validateNonEmptyString(value, fieldName string) error {
-	if value == "" {
-		return &ValidationError{
-			Field:   fieldName,
-			Message: "cannot be empty",
-		}
-	}
-	return nil
+// UncertainChangeError means that the connection or the server failed during a
+// change, so nobody knows whether Linear saved it. It is not sent again.
+type UncertainChangeError struct {
+	Err error
 }
 
-// validatePositiveInt validates that an integer is positive
-func validatePositiveInt(value int, fieldName string) error {
-	if value <= 0 {
-		return &ValidationError{
-			Field:   fieldName,
-			Value:   value,
-			Message: "must be positive",
-		}
-	}
-	return nil
+func (e *UncertainChangeError) Error() string {
+	return fmt.Sprintf("the change may have been saved, check in Linear before you repeat it: %v", e.Err)
 }
+
+func (e *UncertainChangeError) Unwrap() error { return e.Err }

@@ -116,9 +116,9 @@ func TestHasFieldsToUpdate_DelegateID(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := hasFieldsToUpdate(tt.input)
+			result := len(buildUpdateInput(tt.input)) > 0
 			if result != tt.expected {
-				t.Errorf("hasFieldsToUpdate() = %v, want %v", result, tt.expected)
+				t.Errorf("len(buildUpdateInput()) > 0 = %v, want %v", result, tt.expected)
 			}
 		})
 	}

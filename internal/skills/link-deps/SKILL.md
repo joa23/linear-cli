@@ -231,8 +231,7 @@ linear issues update <ISSUE> --blocked-by <BLOCKER1>,<BLOCKER2>
 # Add dependency (what this depends on)
 linear issues update <ISSUE> --depends-on <DEPENDENCY>
 
-# Remove dependencies (update with empty string)
-linear issues update <ISSUE> --blocked-by ""
+# Remove dependencies: only in the Linear app, not with this CLI
 ```
 
 ### Verification Commands
@@ -324,7 +323,7 @@ RECOMMENDATIONS
 COMMANDS TO RUN
 ────────────────────────────────────────
 linear issues update ENG-475 --blocked-by ENG-450
-linear issues update ENG-480 --blocked-by ""  # Break cycle
+# To break the cycle, remove the link of ENG-480 in the Linear app
 ```
 
 ## Automation Tips

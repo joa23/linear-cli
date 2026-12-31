@@ -2,8 +2,11 @@ package service
 
 import (
 	"fmt"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/joa23/linear-cli/internal/format"
+	"github.com/joa23/linear-cli/pkg/linear/core"
 	"github.com/joa23/linear-cli/pkg/linear/projects"
 )
 
@@ -21,18 +24,8 @@ func NewProjectService(client ProjectClientOperations, formatter *format.Formatt
 	}
 }
 
-// Get retrieves a single project by ID (legacy method)
-func (s *ProjectService) Get(projectID string) (string, error) {
-	project, err := s.client.ProjectClient().GetProject(projectID)
-	if err != nil {
-		return "", fmt.Errorf("failed to get project %s: %w", projectID, err)
-	}
-
-	return s.formatter.Project(project), nil
-}
-
-// GetWithOutput retrieves a single project with new renderer architecture
-func (s *ProjectService) GetWithOutput(projectID string, verbosity format.Verbosity, outputType format.OutputType) (string, error) {
+// Get retrieves a single project
+func (s *ProjectService) Get(projectID string, verbosity format.Verbosity, outputType format.OutputType) (string, error) {
 	project, err := s.client.ProjectClient().GetProject(projectID)
 	if err != nil {
 		return "", fmt.Errorf("failed to get project %s: %w", projectID, err)
@@ -41,126 +34,125 @@ func (s *ProjectService) GetWithOutput(projectID string, verbosity format.Verbos
 	return s.formatter.RenderProject(project, verbosity, outputType), nil
 }
 
-// ListAll lists all projects in the workspace (legacy method)
-func (s *ProjectService) ListAll(limit int) (string, error) {
-	if limit <= 0 {
-		limit = 50
-	}
-
-	projects, err := s.client.ProjectClient().ListAllProjects(limit)
-	if err != nil {
-		return "", fmt.Errorf("failed to list projects: %w", err)
-	}
-
-	return s.formatter.ProjectList(projects, nil), nil
+// ProjectFilters says which projects to list; empty fields match all
+type ProjectFilters struct {
+	Name     string   // Part of the name
+	TeamID   string   // Key, name or ID
+	Statuses []string // Names or types
+	Mine     bool     // Only projects with issues that the logged-in user owns
+	Limit    int
+	After    string
 }
 
-// ListAllWithOutput lists all projects with new renderer architecture
-func (s *ProjectService) ListAllWithOutput(limit int, verbosity format.Verbosity, outputType format.OutputType) (string, error) {
-	if limit <= 0 {
-		limit = 50
+// Search lists projects
+func (s *ProjectService) Search(filters *ProjectFilters, verbosity format.Verbosity, outputType format.OutputType) (string, error) {
+	query := projects.Query{Name: filters.Name, Limit: filters.Limit, After: filters.After}
+	if filters.TeamID != "" {
+		teamID, err := s.client.ResolveTeamIdentifier(filters.TeamID)
+		if err != nil {
+			return "", fmt.Errorf("failed to resolve team '%s': %w", filters.TeamID, err)
+		}
+		query.TeamID = teamID
 	}
-
-	projects, err := s.client.ProjectClient().ListAllProjects(limit)
+	if len(filters.Statuses) > 0 {
+		statuses, err := s.client.ProjectClient().ListStatuses()
+		if err != nil {
+			return "", err
+		}
+		for _, name := range filters.Statuses {
+			matches, err := matchStatuses(statuses, name)
+			if err != nil {
+				return "", err
+			}
+			for _, status := range matches {
+				query.StatusIDs = append(query.StatusIDs, status.ID)
+			}
+		}
+	}
+	if filters.Mine {
+		viewer, err := s.client.TeamClient().GetViewer()
+		if err != nil {
+			return "", fmt.Errorf("failed to get current user: %w", err)
+		}
+		query.UserID = viewer.ID
+	}
+	page, err := s.client.ProjectClient().Find(query)
 	if err != nil {
-		return "", fmt.Errorf("failed to list projects: %w", err)
+		return "", err
 	}
-
-	return s.formatter.RenderProjectList(projects, verbosity, outputType, nil), nil
+	return s.formatter.RenderProjectList(page.Projects, verbosity, outputType, &format.Pagination{
+		HasNextPage: page.HasNextPage,
+		EndCursor:   page.EndCursor,
+	}), nil
 }
 
-// ListByTeam lists all projects for a specific team (legacy method)
-func (s *ProjectService) ListByTeam(teamID string, limit int) (string, error) {
-	if limit <= 0 {
-		limit = 50
+// matchStatuses finds statuses by name, or else by type. Upper and lower case
+// are the same.
+func matchStatuses(statuses []core.ProjectStatus, name string) ([]core.ProjectStatus, error) {
+	var byName, byType []core.ProjectStatus
+	var known []string
+	for _, status := range statuses {
+		if strings.EqualFold(status.Name, name) {
+			byName = append(byName, status)
+		}
+		if strings.EqualFold(status.Type, name) {
+			byType = append(byType, status)
+		}
+		known = append(known, status.Name)
 	}
-
-	// Resolve team identifier to UUID
-	resolvedTeamID, err := s.client.ResolveTeamIdentifier(teamID)
-	if err != nil {
-		return "", fmt.Errorf("failed to resolve team '%s': %w", teamID, err)
+	if len(byName) > 0 {
+		return byName, nil
 	}
-
-	projects, err := s.client.ProjectClient().ListByTeam(resolvedTeamID, limit)
-	if err != nil {
-		return "", fmt.Errorf("failed to list projects by team: %w", err)
+	if len(byType) > 0 {
+		return byType, nil
 	}
-
-	return s.formatter.ProjectList(projects, nil), nil
+	return nil, fmt.Errorf("project status '%s' not found; use one of: %s", name, strings.Join(known, ", "))
 }
 
-// ListByTeamWithOutput lists all projects for a team with new renderer architecture
-func (s *ProjectService) ListByTeamWithOutput(teamID string, limit int, verbosity format.Verbosity, outputType format.OutputType) (string, error) {
-	if limit <= 0 {
-		limit = 50
-	}
-
-	// Resolve team identifier to UUID
-	resolvedTeamID, err := s.client.ResolveTeamIdentifier(teamID)
+// statusID returns the one status that a name or type stands for
+func (s *ProjectService) statusID(name string) (string, error) {
+	statuses, err := s.client.ProjectClient().ListStatuses()
 	if err != nil {
-		return "", fmt.Errorf("failed to resolve team '%s': %w", teamID, err)
+		return "", err
 	}
-
-	projects, err := s.client.ProjectClient().ListByTeam(resolvedTeamID, limit)
+	matches, err := matchStatuses(statuses, name)
 	if err != nil {
-		return "", fmt.Errorf("failed to list projects by team: %w", err)
+		return "", err
 	}
-
-	return s.formatter.RenderProjectList(projects, verbosity, outputType, nil), nil
+	if len(matches) > 1 {
+		var names []string
+		for _, status := range matches {
+			names = append(names, status.Name)
+		}
+		return "", fmt.Errorf("'%s' can mean several project statuses; use one of: %s", name, strings.Join(names, ", "))
+	}
+	return matches[0].ID, nil
 }
 
-// ListUserProjects lists projects that have issues assigned to the user (legacy method)
-func (s *ProjectService) ListUserProjects(limit int) (string, error) {
-	if limit <= 0 {
-		limit = 50
+// maxProjectDescription is Linear's limit, in characters
+const maxProjectDescription = 255
+
+func checkProjectDescription(description string) error {
+	if length := utf8.RuneCountInString(description); length > maxProjectDescription {
+		return fmt.Errorf("the description has %d characters, but Linear allows %d; use --content for a longer text", length, maxProjectDescription)
 	}
-
-	// Get current user
-	viewer, err := s.client.TeamClient().GetViewer()
-	if err != nil {
-		return "", fmt.Errorf("failed to get current user: %w", err)
-	}
-
-	projects, err := s.client.ProjectClient().ListUserProjects(viewer.ID, limit)
-	if err != nil {
-		return "", fmt.Errorf("failed to list user projects: %w", err)
-	}
-
-	return s.formatter.ProjectList(projects, nil), nil
-}
-
-// ListUserProjectsWithOutput lists user projects with new renderer architecture
-func (s *ProjectService) ListUserProjectsWithOutput(limit int, verbosity format.Verbosity, outputType format.OutputType) (string, error) {
-	if limit <= 0 {
-		limit = 50
-	}
-
-	// Get current user
-	viewer, err := s.client.TeamClient().GetViewer()
-	if err != nil {
-		return "", fmt.Errorf("failed to get current user: %w", err)
-	}
-
-	projects, err := s.client.ProjectClient().ListUserProjects(viewer.ID, limit)
-	if err != nil {
-		return "", fmt.Errorf("failed to list user projects: %w", err)
-	}
-
-	return s.formatter.RenderProjectList(projects, verbosity, outputType, nil), nil
+	return nil
 }
 
 // CreateProjectInput represents input for creating a project
 type CreateProjectInput struct {
 	Name        string
-	Description string
+	Description string // Short text below the title
+	Content     string // The project's document
 	TeamID      string
-	State       string // planned, started, paused, completed, canceled
-	LeadID      string // Project lead user ID
-	StartDate   string // Start date YYYY-MM-DD
-	EndDate     string // Target end date YYYY-MM-DD
+	State       string // Status name or type
+	LeadID      string // Name, email or ID
+	StartDate   string // YYYY-MM-DD
+	EndDate     string // YYYY-MM-DD
 }
 
-// Create creates a new project
+// Create creates a project. It resolves all names first, so that an unknown
+// name changes nothing.
 func (s *ProjectService) Create(input *CreateProjectInput) (string, error) {
 	if input.Name == "" {
 		return "", fmt.Errorf("name is required")
@@ -168,102 +160,89 @@ func (s *ProjectService) Create(input *CreateProjectInput) (string, error) {
 	if input.TeamID == "" {
 		return "", fmt.Errorf("teamId is required")
 	}
-
-	// Resolve team identifier
-	teamID, err := s.client.ResolveTeamIdentifier(input.TeamID)
-	if err != nil {
+	if err := checkProjectDescription(input.Description); err != nil {
+		return "", err
+	}
+	project := projects.NewProject{
+		Name:        input.Name,
+		Description: input.Description,
+		Content:     input.Content,
+		StartDate:   input.StartDate,
+		TargetDate:  input.EndDate,
+	}
+	var err error
+	if project.TeamID, err = s.client.ResolveTeamIdentifier(input.TeamID); err != nil {
 		return "", fmt.Errorf("failed to resolve team '%s': %w", input.TeamID, err)
 	}
-
-	project, err := s.client.CreateProject(input.Name, input.Description, teamID)
-	if err != nil {
-		return "", fmt.Errorf("failed to create project: %w", err)
-	}
-
-	// Update with additional fields if provided
-	needsUpdate := false
-	updateInput := &UpdateProjectInput{}
-
-	if input.State != "" {
-		updateInput.State = &input.State
-		needsUpdate = true
-	}
 	if input.LeadID != "" {
-		updateInput.LeadID = &input.LeadID
-		needsUpdate = true
-	}
-	if input.StartDate != "" {
-		updateInput.StartDate = &input.StartDate
-		needsUpdate = true
-	}
-	if input.EndDate != "" {
-		updateInput.EndDate = &input.EndDate
-		needsUpdate = true
-	}
-
-	if needsUpdate {
-		_, err = s.Update(project.ID, updateInput)
-		if err != nil {
-			return "", fmt.Errorf("failed to update project after creation: %w", err)
+		if project.LeadID, err = s.leadID(input.LeadID); err != nil {
+			return "", err
 		}
-		// Re-fetch to get updated project
-		project, err = s.client.ProjectClient().GetProject(project.ID)
-		if err != nil {
-			return "", fmt.Errorf("failed to get updated project: %w", err)
+	}
+	if input.State != "" {
+		if project.StatusID, err = s.statusID(input.State); err != nil {
+			return "", err
 		}
 	}
 
-	return s.formatter.Project(project), nil
+	created, err := s.client.ProjectClient().Create(project)
+	if err != nil {
+		return "", err
+	}
+	return s.formatter.RenderProject(created, format.VerbosityFull, format.OutputText), nil
 }
 
-// UpdateProjectInput represents input for updating a project
+func (s *ProjectService) leadID(name string) (string, error) {
+	lead, err := s.client.ResolveUserIdentifier(name)
+	if err != nil {
+		return "", fmt.Errorf("failed to resolve lead '%s': %w", name, err)
+	}
+	return lead.ID, nil
+}
+
+// UpdateProjectInput has the fields to change; nil means "do not change"
 type UpdateProjectInput struct {
 	Name        *string
-	Description *string
-	State       *string // planned, started, paused, completed, canceled
-	LeadID      *string // Project lead user ID
-	StartDate   *string // Start date YYYY-MM-DD
-	EndDate     *string // Target end date YYYY-MM-DD
+	Description *string // Short text below the title
+	Content     *string // The project's document
+	State       *string // Status name or type
+	LeadID      *string // Name, email or ID
+	StartDate   *string // YYYY-MM-DD
+	EndDate     *string // YYYY-MM-DD
 }
 
 // Update updates an existing project
 func (s *ProjectService) Update(projectID string, input *UpdateProjectInput) (string, error) {
-	// Build Linear client input
-	linearInput := projects.UpdateProjectInput{}
-
-	if input.Name != nil {
-		linearInput.Name = input.Name
-	}
 	if input.Description != nil {
-		linearInput.Description = input.Description
-	}
-	if input.State != nil {
-		linearInput.State = input.State
-	}
-	if input.LeadID != nil {
-		// Resolve lead user identifier
-		if *input.LeadID != "" {
-			resolved, err := s.client.ResolveUserIdentifier(*input.LeadID)
-			if err != nil {
-				return "", fmt.Errorf("failed to resolve lead '%s': %w", *input.LeadID, err)
-			}
-			linearInput.LeadID = &resolved.ID
-		} else {
-			linearInput.LeadID = input.LeadID
+		if err := checkProjectDescription(*input.Description); err != nil {
+			return "", err
 		}
 	}
-	if input.StartDate != nil {
-		linearInput.StartDate = input.StartDate
+	change := projects.UpdateProjectInput{
+		Name:        input.Name,
+		Description: input.Description,
+		Content:     input.Content,
+		StartDate:   input.StartDate,
+		TargetDate:  input.EndDate,
 	}
-	if input.EndDate != nil {
-		linearInput.TargetDate = input.EndDate
+	if input.LeadID != nil {
+		id, err := s.leadID(*input.LeadID)
+		if err != nil {
+			return "", err
+		}
+		change.LeadID = &id
+	}
+	if input.State != nil {
+		id, err := s.statusID(*input.State)
+		if err != nil {
+			return "", err
+		}
+		change.StatusID = &id
 	}
 
-	// Update project
-	project, err := s.client.ProjectClient().UpdateProject(projectID, linearInput)
+	project, err := s.client.ProjectClient().UpdateProject(projectID, change)
 	if err != nil {
-		return "", fmt.Errorf("failed to update project: %w", err)
+		return "", err
 	}
-
-	return s.formatter.Project(project), nil
+	return s.formatter.RenderProject(project, format.VerbosityFull, format.OutputText), nil
 }

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"github.com/joa23/linear-cli/internal/format"
 	"strings"
 	"time"
 
@@ -172,33 +173,33 @@ func formatNotificationList(notifications []core.Notification) string {
 func formatNotificationType(t string) string {
 	typeMap := map[string]string{
 		// Mentions
-		"issueMention":            "@Mention",
-		"issueCommentMention":     "@Mention in comment",
-		"IssueNotification":       "Issue update",
+		"issueMention":        "@Mention",
+		"issueCommentMention": "@Mention in comment",
+		"IssueNotification":   "Issue update",
 
 		// Assignments
-		"issueAssignment":         "Assigned",
-		"issueAssignedToYou":      "Assigned to you",
-		"issueUnassignedFromYou":  "Unassigned from you",
+		"issueAssignment":        "Assigned",
+		"issueAssignedToYou":     "Assigned to you",
+		"issueUnassignedFromYou": "Unassigned from you",
 
 		// Subscriptions
-		"issueSubscribed":         "Subscribed",
+		"issueSubscribed": "Subscribed",
 
 		// Comments
-		"issueNewComment":         "New comment",
-		"issueCommentReaction":    "Reaction to comment",
+		"issueNewComment":      "New comment",
+		"issueCommentReaction": "Reaction to comment",
 
 		// Status changes
-		"issueStatusChanged":      "Status changed",
-		"issuePriorityChanged":    "Priority changed",
-		"issueCreated":            "Issue created",
-		"issueCompleted":          "Completed",
-		"issueDue":                "Due soon",
+		"issueStatusChanged":   "Status changed",
+		"issuePriorityChanged": "Priority changed",
+		"issueCreated":         "Issue created",
+		"issueCompleted":       "Completed",
+		"issueDue":             "Due soon",
 
 		// Projects
-		"projectUpdate":           "Project update",
-		"projectMilestoneUpdate":  "Milestone update",
-		"ProjectNotification":     "Project update",
+		"projectUpdate":          "Project update",
+		"projectMilestoneUpdate": "Milestone update",
+		"ProjectNotification":    "Project update",
 	}
 
 	if label, ok := typeMap[t]; ok {
@@ -243,18 +244,7 @@ func formatTimeAgo(timestamp string) string {
 	}
 }
 
-// truncateComment truncates a comment to maxLen characters, removing newlines
+// truncateComment puts a comment on one line and shortens it
 func truncateComment(comment string, maxLen int) string {
-	// Replace newlines with spaces
-	comment = strings.ReplaceAll(comment, "\n", " ")
-	comment = strings.ReplaceAll(comment, "\r", "")
-
-	// Trim whitespace
-	comment = strings.TrimSpace(comment)
-
-	// Truncate if needed
-	if len(comment) > maxLen {
-		return comment[:maxLen-3] + "..."
-	}
-	return comment
+	return format.Truncate(strings.Join(strings.Fields(comment), " "), maxLen)
 }

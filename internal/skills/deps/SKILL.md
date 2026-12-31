@@ -107,8 +107,7 @@ linear issues blocking ENG-100
 # Create a dependency
 linear issues update ENG-102 --blocked-by ENG-101
 
-# Remove a dependency (update with empty)
-linear issues update ENG-102 --blocked-by ""
+# Remove a dependency: only in the Linear app, not with this CLI
 ```
 
 ## Discovery Commands (NEW)
@@ -128,7 +127,7 @@ linear search --blocks ENG-100
 # Find circular dependencies
 linear search --has-circular-deps --team ENG
 
-# Find complex dependency chains
+# Leave out issues that hold up a long chain of other issues
 linear search --max-depth 5 --team ENG
 ```
 

@@ -6,35 +6,21 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/dominikbraun/graph"
+	"github.com/joa23/linear-cli/internal/depgraph"
 	"github.com/joa23/linear-cli/internal/format"
+	"github.com/joa23/linear-cli/pkg/linear/core"
 	"github.com/spf13/cobra"
 )
 
-// DepNode represents a node in the dependency graph
+// DepNode is an issue in the dependency graph
 type DepNode struct {
-	ID         string
-	Identifier string
-	Title      string
-	State      string
-}
-
-// DepEdge represents a directed edge (dependency) in the graph
-type DepEdge struct {
-	From string // blocks
-	To   string // is blocked by
-	Type string
-}
-
-// DepsNodeJSON is the JSON representation of a dependency graph node.
-type DepsNodeJSON struct {
 	Identifier string `json:"identifier"`
 	Title      string `json:"title"`
 	State      string `json:"state"`
 }
 
-// DepsEdgeJSON is the JSON representation of a dependency graph edge.
-type DepsEdgeJSON struct {
+// DepEdge says that one issue blocks another
+type DepEdge struct {
 	From string `json:"from"`
 	To   string `json:"to"`
 	Type string `json:"type"`
@@ -42,10 +28,49 @@ type DepsEdgeJSON struct {
 
 // DepsGraphJSON is the JSON representation of a full dependency graph.
 type DepsGraphJSON struct {
-	RootIssue string         `json:"rootIssue,omitempty"`
-	Nodes     []DepsNodeJSON `json:"nodes"`
-	Edges     []DepsEdgeJSON `json:"edges"`
-	Cycles    [][]string     `json:"cycles"`
+	RootIssue string     `json:"rootIssue,omitempty"`
+	Nodes     []*DepNode `json:"nodes"`
+	Edges     []DepEdge  `json:"edges"`
+	Cycles    [][]string `json:"cycles"`
+}
+
+// depsGraph collects issues and the links between them
+type depsGraph struct {
+	nodes map[string]*DepNode
+	edges []DepEdge
+	links depgraph.Graph
+}
+
+// addIssue adds an issue with all issues it blocks or is blocked by
+func (g *depsGraph) addIssue(issue *core.IssueWithRelations) {
+	g.addNode(issue.Identifier, issue.Title, issue.State.Name)
+	for _, rel := range issue.Relations.Nodes {
+		if rel.Type == core.RelationBlocks && rel.RelatedIssue != nil {
+			g.addNode(rel.RelatedIssue.Identifier, rel.RelatedIssue.Title, rel.RelatedIssue.State.Name)
+			g.addEdge(issue.Identifier, rel.RelatedIssue.Identifier)
+		}
+	}
+	for _, rel := range issue.InverseRelations.Nodes {
+		if rel.Type == core.RelationBlocks && rel.Issue != nil {
+			g.addNode(rel.Issue.Identifier, rel.Issue.Title, rel.Issue.State.Name)
+			g.addEdge(rel.Issue.Identifier, issue.Identifier)
+		}
+	}
+}
+
+func (g *depsGraph) addNode(identifier, title, state string) {
+	g.nodes[identifier] = &DepNode{Identifier: identifier, Title: title, State: state}
+}
+
+// addEdge skips known links: Linear reports each link from both sides
+func (g *depsGraph) addEdge(from, to string) {
+	if g.links.Add(from, to) {
+		g.edges = append(g.edges, DepEdge{From: from, To: to, Type: "blocks"})
+	}
+}
+
+func newDepsGraph() *depsGraph {
+	return &depsGraph{nodes: map[string]*DepNode{}, links: depgraph.Graph{}}
 }
 
 func newDepsCmd() *cobra.Command {
@@ -63,7 +88,8 @@ Shows blocking relationships between issues. Each issue shows:
   - What blocks it (←)
 
 Detects and warns about circular dependencies.
-Use --project to filter to a specific project's issues.`,
+With --team, only open issues are read; a finished issue shows up if it is
+linked to an open one. Use --project to see one project.`,
 		Example: `  # Show dependencies for a single issue
   linear deps ENG-100
 
@@ -113,412 +139,186 @@ func showIssueDeps(deps *Dependencies, issueID string, output format.OutputType)
 		return fmt.Errorf("failed to get issue: %w", err)
 	}
 
-	// Build graph from this issue's relations
-	nodes := make(map[string]*DepNode)
-	var edges []DepEdge
-
-	// Add root issue
-	nodes[issue.Identifier] = &DepNode{
-		ID:         issue.ID,
-		Identifier: issue.Identifier,
-		Title:      issue.Title,
-		State:      issue.State.Name,
-	}
-
-	// Process relations (what this issue blocks)
-	for _, rel := range issue.Relations.Nodes {
-		if rel.Type == "blocks" && rel.RelatedIssue != nil {
-			nodes[rel.RelatedIssue.Identifier] = &DepNode{
-				ID:         rel.RelatedIssue.ID,
-				Identifier: rel.RelatedIssue.Identifier,
-				Title:      rel.RelatedIssue.Title,
-				State:      rel.RelatedIssue.State.Name,
-			}
-			edges = append(edges, DepEdge{
-				From: issue.Identifier,
-				To:   rel.RelatedIssue.Identifier,
-				Type: "blocks",
-			})
-		}
-	}
-
-	// Process inverse relations (what blocks this issue)
-	for _, rel := range issue.InverseRelations.Nodes {
-		if rel.Type == "blocks" && rel.Issue != nil {
-			nodes[rel.Issue.Identifier] = &DepNode{
-				ID:         rel.Issue.ID,
-				Identifier: rel.Issue.Identifier,
-				Title:      rel.Issue.Title,
-				State:      rel.Issue.State.Name,
-			}
-			edges = append(edges, DepEdge{
-				From: rel.Issue.Identifier,
-				To:   issue.Identifier,
-				Type: "blocks",
-			})
-		}
-	}
-
+	graph := newDepsGraph()
+	graph.addIssue(issue)
 	if output.IsJSON() {
-		fmt.Println(renderDepsJSON(issue.Identifier, nodes, edges))
+		fmt.Println(renderDepsJSON(issue.Identifier, graph.nodes, graph.edges))
 		return nil
 	}
-	return renderDependencyGraph(issue.Identifier, nodes, edges)
+	return renderDependencyGraph(issue.Identifier, graph.nodes, graph.edges)
 }
 
-func showTeamDeps(deps *Dependencies, teamID string, project string, output format.OutputType) error {
-	issues, err := deps.Client.Issues.GetTeamIssuesWithRelations(teamID, 250)
+func showTeamDeps(deps *Dependencies, team string, project string, output format.OutputType) error {
+	teamID, err := deps.Client.ResolveTeamIdentifier(team)
+	if err != nil {
+		return fmt.Errorf("failed to resolve team '%s': %w", team, err)
+	}
+	var projectID string
+	if project != "" {
+		if projectID, err = deps.Client.ResolveProjectIdentifier(project, teamID); err != nil {
+			return fmt.Errorf("failed to resolve project '%s': %w", project, err)
+		}
+	}
+	issues, err := deps.Client.Issues.ListLinkedIssues(teamID, projectID)
 	if err != nil {
 		return fmt.Errorf("failed to get team issues: %w", err)
 	}
 
-	// Resolve project name to UUID if provided, for client-side filtering
-	var projectID string
-	if project != "" {
-		resolvedTeamID, _ := deps.Client.ResolveTeamIdentifier(teamID)
-		if resolvedTeamID == "" {
-			resolvedTeamID = teamID
-		}
-		projectID, err = deps.Client.ResolveProjectIdentifier(project, resolvedTeamID)
-		if err != nil {
-			return fmt.Errorf("failed to resolve project '%s': %w", project, err)
-		}
+	graph := newDepsGraph()
+	for i := range issues {
+		graph.addIssue(&issues[i])
 	}
-
-	nodes := make(map[string]*DepNode)
-	var edges []DepEdge
-
-	for _, issue := range issues {
-		// Filter by project if specified (client-side filter)
-		if projectID != "" && (issue.Project == nil || issue.Project.ID != projectID) {
-			continue
-		}
-
-		nodes[issue.Identifier] = &DepNode{
-			ID:         issue.ID,
-			Identifier: issue.Identifier,
-			Title:      issue.Title,
-			State:      issue.State.Name,
-		}
-
-		// Process relations (what this issue blocks)
-		for _, rel := range issue.Relations.Nodes {
-			if rel.Type == "blocks" && rel.RelatedIssue != nil {
-				if _, exists := nodes[rel.RelatedIssue.Identifier]; !exists {
-					nodes[rel.RelatedIssue.Identifier] = &DepNode{
-						ID:         rel.RelatedIssue.ID,
-						Identifier: rel.RelatedIssue.Identifier,
-						Title:      rel.RelatedIssue.Title,
-						State:      rel.RelatedIssue.State.Name,
-					}
-				}
-				edges = append(edges, DepEdge{
-					From: issue.Identifier,
-					To:   rel.RelatedIssue.Identifier,
-					Type: "blocks",
-				})
-			}
-		}
-	}
-
-	if len(edges) == 0 {
-		if output.IsJSON() {
-			fmt.Println(renderDepsJSON("", nodes, edges))
-			return nil
-		}
-		fmt.Printf("No dependencies found for team %s\n", teamID)
+	switch {
+	case output.IsJSON():
+		fmt.Println(renderDepsJSON("", graph.nodes, graph.edges))
 		return nil
-	}
-
-	if output.IsJSON() {
-		fmt.Println(renderDepsJSON("", nodes, edges))
+	case len(graph.edges) == 0:
+		fmt.Printf("No dependencies found for team %s\n", team)
 		return nil
+	default:
+		return renderTeamDependencyGraph(team, graph.nodes, graph.edges)
 	}
-	return renderTeamDependencyGraph(teamID, nodes, edges)
 }
 
 func renderDependencyGraph(rootID string, nodes map[string]*DepNode, edges []DepEdge) error {
-	var b strings.Builder
-
 	root := nodes[rootID]
 	if root == nil {
 		return fmt.Errorf("root issue not found")
 	}
 
-	// Header
-	b.WriteString(fmt.Sprintf("DEPENDENCY GRAPH: %s\n", rootID))
-	b.WriteString(strings.Repeat("═", 50))
-	b.WriteString("\n")
-
-	// Root issue
-	b.WriteString(fmt.Sprintf("%s %s\n", root.Identifier, truncateTitle(root.Title, 40)))
-
-	// Find issues this blocks
-	var blocks []DepEdge
+	// First what the issue blocks, then what blocks it
+	var lines []string
 	for _, e := range edges {
 		if e.From == rootID {
-			blocks = append(blocks, e)
+			lines = append(lines, "→ "+describeNode(nodes[e.To], 30))
 		}
 	}
-
-	// Find issues blocking this
-	var blockedBy []DepEdge
 	for _, e := range edges {
 		if e.To == rootID {
-			blockedBy = append(blockedBy, e)
+			lines = append(lines, "← "+describeNode(nodes[e.From], 30))
 		}
 	}
 
-	// Render what this issue blocks
-	for i, e := range blocks {
-		prefix := "├─"
-		if i == len(blocks)-1 && len(blockedBy) == 0 {
-			prefix = "└─"
+	var b strings.Builder
+	fmt.Fprintf(&b, "DEPENDENCY GRAPH: %s\n%s\n", rootID, strings.Repeat("═", 50))
+	fmt.Fprintf(&b, "%s %s\n", root.Identifier, format.Truncate(root.Title, 40))
+	for i, line := range lines {
+		connector := "├─"
+		if i == len(lines)-1 {
+			connector = "└─"
 		}
-		node := nodes[e.To]
-		if node != nil {
-			b.WriteString(fmt.Sprintf("%s → %s [%s] %s\n",
-				prefix, node.Identifier, node.State, truncateTitle(node.Title, 30)))
-		}
+		fmt.Fprintf(&b, "%s %s\n", connector, line)
 	}
-
-	// Render what blocks this issue
-	for i, e := range blockedBy {
-		prefix := "├─"
-		if i == len(blockedBy)-1 {
-			prefix = "└─"
-		}
-		node := nodes[e.From]
-		if node != nil {
-			b.WriteString(fmt.Sprintf("%s ← %s [%s] %s\n",
-				prefix, node.Identifier, node.State, truncateTitle(node.Title, 30)))
-		}
-	}
-
-	// Summary
-	b.WriteString(strings.Repeat("─", 50))
-	b.WriteString("\n")
-	b.WriteString(fmt.Sprintf("%d issues, %d dependencies", len(nodes), len(edges)))
-
-	// Check for cycles
-	cycles := detectCycles(nodes, edges)
-	if len(cycles) > 0 {
-		b.WriteString("\n\n⚠ Circular dependencies detected:\n")
-		for _, cycle := range cycles {
-			b.WriteString(fmt.Sprintf("  %s\n", strings.Join(cycle, " → ")))
-		}
-	}
-
-	b.WriteString("\n")
+	fmt.Fprintf(&b, "%s\n%d issues, %d dependencies", strings.Repeat("─", 50), len(nodes), len(edges))
+	writeLoops(&b, edges)
 	fmt.Print(b.String())
 	return nil
 }
 
-func renderTeamDependencyGraph(teamID string, nodes map[string]*DepNode, edges []DepEdge) error {
-	var b strings.Builder
+func describeNode(node *DepNode, titleLength int) string {
+	return fmt.Sprintf("%s [%s] %s", node.Identifier, node.State, format.Truncate(node.Title, titleLength))
+}
 
-	// Header
-	b.WriteString(fmt.Sprintf("DEPENDENCY GRAPH: Team %s\n", teamID))
-	b.WriteString(strings.Repeat("═", 50))
+// writeLoops ends a graph with a warning about circular dependencies, if any
+func writeLoops(b *strings.Builder, edges []DepEdge) {
+	if loops := detectCycles(edges); len(loops) > 0 {
+		b.WriteString("\n\n⚠ Circular dependencies detected:\n")
+		for _, loop := range loops {
+			fmt.Fprintf(b, "  %s\n", strings.Join(loop, " → "))
+		}
+	}
 	b.WriteString("\n")
+}
 
-	// Find root issues (issues that block others but aren't blocked)
-	blockers := make(map[string]bool)
+// detectCycles returns each loop with its first issue repeated at the end
+func detectCycles(edges []DepEdge) [][]string {
+	graph := depgraph.Graph{}
+	for _, e := range edges {
+		graph.Add(e.From, e.To)
+	}
+	loops := [][]string{} // not nil, so that JSON shows an empty list
+	for _, loop := range graph.Loops() {
+		loops = append(loops, append(loop, loop[0]))
+	}
+	return loops
+}
+
+func renderTeamDependencyGraph(team string, nodes map[string]*DepNode, edges []DepEdge) error {
+	children := make(map[string][]string)
 	blocked := make(map[string]bool)
 	for _, e := range edges {
-		blockers[e.From] = true
+		children[e.From] = append(children[e.From], e.To)
 		blocked[e.To] = true
 	}
 
-	var roots []string
-	for id := range blockers {
-		if !blocked[id] {
-			roots = append(roots, id)
+	// Start with issues that nothing blocks. The rest is reached from there,
+	// except for loops, which have no start: they follow at the end.
+	var free, others []string
+	for id := range children {
+		if blocked[id] {
+			others = append(others, id)
+		} else {
+			free = append(free, id)
 		}
 	}
+	sort.Strings(free)
+	sort.Strings(others)
 
-	// If no clear roots, just pick the first few blockers
-	if len(roots) == 0 {
-		for id := range blockers {
-			roots = append(roots, id)
-			if len(roots) >= 5 {
-				break
-			}
+	var b strings.Builder
+	fmt.Fprintf(&b, "DEPENDENCY GRAPH: Team %s\n%s\n", team, strings.Repeat("═", 50))
+	written := make(map[string]bool)
+	for _, id := range append(free, others...) {
+		if !written[id] {
+			writeTree(&b, id, nodes, children, written)
 		}
 	}
-
-	// Build adjacency map
-	adj := make(map[string][]string)
-	for _, e := range edges {
-		adj[e.From] = append(adj[e.From], e.To)
-	}
-
-	// Render each root tree
-	rendered := make(map[string]bool)
-	for _, rootID := range roots {
-		if rendered[rootID] {
-			continue
-		}
-		renderSubtree(&b, rootID, "", true, nodes, adj, rendered, 0)
-	}
-
-	// Summary
-	b.WriteString(strings.Repeat("─", 50))
-	b.WriteString("\n")
-	b.WriteString(fmt.Sprintf("%d issues with dependencies, %d blocking relationships", len(nodes), len(edges)))
-
-	// Check for cycles
-	cycles := detectCycles(nodes, edges)
-	if len(cycles) > 0 {
-		b.WriteString("\n\n⚠ Circular dependencies detected:\n")
-		for _, cycle := range cycles {
-			b.WriteString(fmt.Sprintf("  %s\n", strings.Join(cycle, " → ")))
-		}
-	}
-
-	b.WriteString("\n")
+	fmt.Fprintf(&b, "%s\n%d issues with dependencies, %d blocking relationships", strings.Repeat("─", 50), len(nodes), len(edges))
+	writeLoops(&b, edges)
 	fmt.Print(b.String())
 	return nil
 }
 
-func renderSubtree(b *strings.Builder, nodeID, prefix string, isLast bool, nodes map[string]*DepNode, adj map[string][]string, rendered map[string]bool, depth int) {
-	if depth > 10 {
-		return // Prevent infinite recursion
-	}
-
-	node := nodes[nodeID]
-	if node == nil {
-		return
-	}
-
-	// Determine connector
-	connector := "├─"
-	if isLast {
-		connector = "└─"
-	}
-	if prefix == "" {
-		connector = ""
-	}
-
-	// Render this node
-	if rendered[nodeID] {
-		fmt.Fprintf(b, "%s%s %s [%s] (see above)\n",
-			prefix, connector, node.Identifier, node.State)
-		return
-	}
-	rendered[nodeID] = true
-
-	fmt.Fprintf(b, "%s%s %s [%s] %s\n",
-		prefix, connector, node.Identifier, node.State, truncateTitle(node.Title, 35))
-
-	// Render children
-	children := adj[nodeID]
-	childPrefix := prefix
-	if prefix != "" {
-		if isLast {
-			childPrefix += "   "
-		} else {
-			childPrefix += "│  "
-		}
-	}
-
-	for i, childID := range children {
-		isLastChild := i == len(children)-1
-		renderSubtree(b, childID, childPrefix, isLastChild, nodes, adj, rendered, depth+1)
-	}
+// writeTree writes an issue and, indented below it, the issues it blocks. An
+// issue that was written before is not repeated.
+func writeTree(b *strings.Builder, id string, nodes map[string]*DepNode, children map[string][]string, written map[string]bool) {
+	fmt.Fprintf(b, "%s\n", describeNode(nodes[id], 35))
+	written[id] = true
+	writeBranches(b, id, "", nodes, children, written)
 }
 
-func detectCycles(nodes map[string]*DepNode, edges []DepEdge) [][]string {
-	// Build graph using dominikbraun/graph
-	g := graph.New(graph.StringHash, graph.Directed())
-
-	// Add vertices
-	for id := range nodes {
-		_ = g.AddVertex(id)
-	}
-
-	// Add edges
-	for _, e := range edges {
-		_ = g.AddEdge(e.From, e.To)
-	}
-
-	// Detect cycles
-	cycles, _ := graph.StronglyConnectedComponents(g)
-
-	// Filter to only cycles (components with more than 1 node or self-loops)
-	var result [][]string
-	for _, component := range cycles {
-		if len(component) > 1 {
-			// Add first element again to show the cycle
-			cycle := append(component, component[0])
-			result = append(result, cycle)
-		} else if len(component) == 1 {
-			// Check for self-loop
-			nodeID := component[0]
-			for _, e := range edges {
-				if e.From == nodeID && e.To == nodeID {
-					result = append(result, []string{nodeID, nodeID})
-					break
-				}
-			}
+func writeBranches(b *strings.Builder, id, indent string, nodes map[string]*DepNode, children map[string][]string, written map[string]bool) {
+	for i, child := range children[id] {
+		connector, childIndent := "├─", "│  "
+		if i == len(children[id])-1 {
+			connector, childIndent = "└─", "   "
 		}
+		if written[child] {
+			fmt.Fprintf(b, "%s%s %s [%s] (see above)\n", indent, connector, child, nodes[child].State)
+			continue
+		}
+		fmt.Fprintf(b, "%s%s %s\n", indent, connector, describeNode(nodes[child], 35))
+		written[child] = true
+		writeBranches(b, child, indent+childIndent, nodes, children, written)
 	}
-
-	return result
 }
 
 // renderDepsJSON marshals the dependency graph as JSON.
 // rootIssue is the identifier of the queried issue (empty for team mode).
 func renderDepsJSON(rootIssue string, nodes map[string]*DepNode, edges []DepEdge) string {
-	// Build sorted node list for deterministic output
-	nodeList := make([]DepsNodeJSON, 0, len(nodes))
-	for _, n := range nodes {
-		nodeList = append(nodeList, DepsNodeJSON{
-			Identifier: n.Identifier,
-			Title:      n.Title,
-			State:      n.State,
-		})
-	}
-	sort.Slice(nodeList, func(i, j int) bool {
-		return nodeList[i].Identifier < nodeList[j].Identifier
-	})
-
-	// Build edge list
-	edgeList := make([]DepsEdgeJSON, 0, len(edges))
-	for _, e := range edges {
-		edgeList = append(edgeList, DepsEdgeJSON{
-			From: e.From,
-			To:   e.To,
-			Type: e.Type,
-		})
-	}
-
-	// Detect cycles
-	cycles := detectCycles(nodes, edges)
-	if cycles == nil {
-		cycles = [][]string{}
-	}
-
 	graph := DepsGraphJSON{
 		RootIssue: rootIssue,
-		Nodes:     nodeList,
-		Edges:     edgeList,
-		Cycles:    cycles,
+		Nodes:     make([]*DepNode, 0, len(nodes)),
+		Edges:     append([]DepEdge{}, edges...),
+		Cycles:    detectCycles(edges),
 	}
+	for _, node := range nodes {
+		graph.Nodes = append(graph.Nodes, node)
+	}
+	sort.Slice(graph.Nodes, func(i, j int) bool { return graph.Nodes[i].Identifier < graph.Nodes[j].Identifier })
 
-	jsonBytes, err := json.MarshalIndent(graph, "", "  ")
+	data, err := json.MarshalIndent(graph, "", "  ")
 	if err != nil {
 		return fmt.Sprintf(`{"error": "failed to marshal JSON: %s"}`, err)
 	}
-	return string(jsonBytes)
-}
-
-func truncateTitle(title string, maxLen int) string {
-	if len(title) <= maxLen {
-		return title
-	}
-	if maxLen <= 3 {
-		return title[:maxLen]
-	}
-	return title[:maxLen-3] + "..."
+	return string(data)
 }

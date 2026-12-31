@@ -46,12 +46,12 @@ func TestTokenExistsErrorHandling(t *testing.T) {
 				if err != nil {
 					t.Fatalf("Failed to create restricted directory: %v", err)
 				}
-				
+
 				// Clean up permissions after test
 				t.Cleanup(func() {
 					os.Chmod(restrictedDir, 0755)
 				})
-				
+
 				return filepath.Join(restrictedDir, "token")
 			},
 			expectedExists: false,
@@ -63,9 +63,9 @@ func TestTokenExistsErrorHandling(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			tokenPath := tt.setupPath()
 			storage := NewStorage(tokenPath)
-			
+
 			exists := storage.TokenExists()
-			
+
 			if exists != tt.expectedExists {
 				t.Errorf("TokenExists() = %v, expected %v", exists, tt.expectedExists)
 			}
@@ -109,14 +109,14 @@ func TestTokenExistsWithErrorReturn(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			tokenPath := tt.setupPath()
 			storage := NewStorage(tokenPath)
-			
+
 			// Test the improved method (will be implemented)
 			exists, err := storage.TokenExistsWithError()
-			
+
 			if exists != tt.expectedExists {
 				t.Errorf("TokenExistsWithError() exists = %v, expected %v", exists, tt.expectedExists)
 			}
-			
+
 			if (err != nil) != tt.expectError {
 				t.Errorf("TokenExistsWithError() error = %v, expected error: %v", err, tt.expectError)
 			}

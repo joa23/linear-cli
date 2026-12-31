@@ -1,41 +1,13 @@
 package format
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
 	"github.com/joa23/linear-cli/pkg/linear/core"
 	"github.com/joa23/linear-cli/pkg/linear/cycles"
 )
-
-func TestParseFormat(t *testing.T) {
-	tests := []struct {
-		name    string
-		input   string
-		want    Format
-		wantErr bool
-	}{
-		{"empty returns compact", "", Compact, false},
-		{"minimal", "minimal", Minimal, false},
-		{"compact", "compact", Compact, false},
-		{"detailed", "detailed", Detailed, false},
-		{"full", "full", Full, false},
-		{"invalid", "invalid", "", true},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := ParseFormat(tt.input)
-			if (err != nil) != tt.wantErr {
-				t.Errorf("ParseFormat() error = %v, wantErr %v", err, tt.wantErr)
-				return
-			}
-			if got != tt.want {
-				t.Errorf("ParseFormat() = %v, want %v", got, tt.want)
-			}
-		})
-	}
-}
 
 func TestFormatter_Issue(t *testing.T) {
 	f := New()
@@ -61,7 +33,7 @@ func TestFormatter_Issue(t *testing.T) {
 	}
 
 	t.Run("minimal format", func(t *testing.T) {
-		result := f.Issue(issue, Minimal)
+		result := f.RenderIssue(issue, VerbosityMinimal, OutputText)
 		if !strings.Contains(result, "CEN-123") {
 			t.Error("minimal format should contain identifier")
 		}
@@ -74,7 +46,7 @@ func TestFormatter_Issue(t *testing.T) {
 	})
 
 	t.Run("compact format", func(t *testing.T) {
-		result := f.Issue(issue, Compact)
+		result := f.RenderIssue(issue, VerbosityCompact, OutputText)
 		if !strings.Contains(result, "CEN-123") {
 			t.Error("compact format should contain identifier")
 		}
@@ -96,7 +68,7 @@ func TestFormatter_Issue(t *testing.T) {
 	})
 
 	t.Run("full format", func(t *testing.T) {
-		result := f.Issue(issue, Full)
+		result := f.RenderIssue(issue, VerbosityFull, OutputText)
 		if !strings.Contains(result, "CEN-123: Add login functionality") {
 			t.Error("full format should contain identifier and title")
 		}
@@ -109,7 +81,7 @@ func TestFormatter_Issue(t *testing.T) {
 	})
 
 	t.Run("nil issue", func(t *testing.T) {
-		result := f.Issue(nil, Full)
+		result := f.RenderIssue(nil, VerbosityFull, OutputText)
 		if result != "" {
 			t.Error("nil issue should return empty string")
 		}
@@ -123,17 +95,23 @@ func TestFormatter_IssueList(t *testing.T) {
 		{
 			Identifier: "CEN-1",
 			Title:      "First issue",
-			State:      struct {ID string `json:"id"`; Name string `json:"name"`}{Name: "Todo"},
+			State: struct {
+				ID   string `json:"id"`
+				Name string `json:"name"`
+			}{Name: "Todo"},
 		},
 		{
 			Identifier: "CEN-2",
 			Title:      "Second issue",
-			State:      struct {ID string `json:"id"`; Name string `json:"name"`}{Name: "Done"},
+			State: struct {
+				ID   string `json:"id"`
+				Name string `json:"name"`
+			}{Name: "Done"},
 		},
 	}
 
 	t.Run("list with issues", func(t *testing.T) {
-		result := f.IssueList(issues, Minimal, nil)
+		result := f.RenderIssueList(issues, VerbosityMinimal, OutputText, nil)
 		if !strings.Contains(result, "ISSUES (2)") {
 			t.Error("should contain count header")
 		}
@@ -146,7 +124,7 @@ func TestFormatter_IssueList(t *testing.T) {
 	})
 
 	t.Run("empty list", func(t *testing.T) {
-		result := f.IssueList([]core.Issue{}, Minimal, nil)
+		result := f.RenderIssueList([]core.Issue{}, VerbosityMinimal, OutputText, nil)
 		if result != "No issues found." {
 			t.Errorf("expected 'No issues found.', got '%s'", result)
 		}
@@ -154,20 +132,18 @@ func TestFormatter_IssueList(t *testing.T) {
 
 	t.Run("with pagination", func(t *testing.T) {
 		page := &Pagination{
-			Start:       10,
-			Limit:       10,
-			Count:       2,
 			HasNextPage: true,
+			EndCursor:   "cur-1",
 		}
-		result := f.IssueList(issues, Minimal, page)
-		if !strings.Contains(result, "--start 20 --limit 10") {
-			t.Error("should contain offset-based pagination")
+		result := f.RenderIssueList(issues, VerbosityMinimal, OutputText, page)
+		if !strings.Contains(result, "--after cur-1") {
+			t.Error("should say how to get the next page")
 		}
-		if !strings.Contains(result, "More results available") {
+		if !strings.Contains(result, "More results") {
 			t.Error("should contain pagination message")
 		}
-		if !strings.Contains(result, "ISSUES (11-12+)") {
-			t.Error("should contain pagination range with +")
+		if !strings.Contains(result, "ISSUES (2+)") {
+			t.Error("should show that there are more")
 		}
 	})
 }
@@ -187,7 +163,7 @@ func TestFormatter_Cycle(t *testing.T) {
 	}
 
 	t.Run("minimal format", func(t *testing.T) {
-		result := f.Cycle(cycle, Minimal)
+		result := f.RenderCycle(cycle, VerbosityMinimal, OutputText)
 		if !strings.Contains(result, "Cycle 67") {
 			t.Error("minimal format should contain cycle number")
 		}
@@ -197,7 +173,7 @@ func TestFormatter_Cycle(t *testing.T) {
 	})
 
 	t.Run("compact format", func(t *testing.T) {
-		result := f.Cycle(cycle, Compact)
+		result := f.RenderCycle(cycle, VerbosityCompact, OutputText)
 		if !strings.Contains(result, "Sprint 67") {
 			t.Error("compact format should contain name")
 		}
@@ -210,7 +186,7 @@ func TestFormatter_Cycle(t *testing.T) {
 	})
 
 	t.Run("full format", func(t *testing.T) {
-		result := f.Cycle(cycle, Full)
+		result := f.RenderCycle(cycle, VerbosityFull, OutputText)
 		if !strings.Contains(result, "Cycle 67: Sprint 67") {
 			t.Error("full format should contain number and name")
 		}
@@ -232,7 +208,7 @@ func TestFormatter_Project(t *testing.T) {
 	}
 
 	t.Run("project format", func(t *testing.T) {
-		result := f.Project(project)
+		result := f.RenderProject(project, VerbosityFull, OutputText)
 		if !strings.Contains(result, "Auth System") {
 			t.Error("should contain project name")
 		}
@@ -245,7 +221,7 @@ func TestFormatter_Project(t *testing.T) {
 	})
 
 	t.Run("nil project", func(t *testing.T) {
-		result := f.Project(nil)
+		result := f.RenderProject(nil, VerbosityFull, OutputText)
 		if result != "" {
 			t.Error("nil project should return empty string")
 		}
@@ -263,7 +239,7 @@ func TestFormatter_Team(t *testing.T) {
 	}
 
 	t.Run("team format", func(t *testing.T) {
-		result := f.Team(team)
+		result := f.RenderTeam(team, VerbosityFull, OutputText)
 		if !strings.Contains(result, "Engineering (ENG)") {
 			t.Error("should contain team name and key")
 		}
@@ -292,7 +268,7 @@ func TestFormatter_User(t *testing.T) {
 	}
 
 	t.Run("user format", func(t *testing.T) {
-		result := f.User(user)
+		result := f.RenderUser(user, VerbosityFull, OutputText)
 		if !strings.Contains(result, "Stefan M") {
 			t.Error("should prefer display name")
 		}
@@ -323,7 +299,7 @@ func TestFormatter_Comment(t *testing.T) {
 	}
 
 	t.Run("comment format", func(t *testing.T) {
-		result := f.Comment(comment)
+		result := f.RenderComment(comment, VerbosityFull, OutputText)
 		if !strings.Contains(result, "@Stefan") {
 			t.Error("should contain author")
 		}
@@ -359,12 +335,12 @@ func TestUtilityFunctions(t *testing.T) {
 	})
 
 	t.Run("truncate", func(t *testing.T) {
-		result := truncate("Hello World", 5)
+		result := Truncate("Hello World", 5)
 		if result != "He..." {
 			t.Errorf("expected 'He...', got '%s'", result)
 		}
 
-		result = truncate("Hi", 10)
+		result = Truncate("Hi", 10)
 		if result != "Hi" {
 			t.Errorf("expected 'Hi', got '%s'", result)
 		}
@@ -410,15 +386,15 @@ func TestFormatter_CycleAnalysis(t *testing.T) {
 	f := New()
 
 	analysis := &cycles.CycleAnalysis{
-		CycleCount:          10,
-		AvgVelocity:         25.5,
-		AvgCompletionRate:   85.0,
+		CycleCount:           10,
+		AvgVelocity:          25.5,
+		AvgCompletionRate:    85.0,
 		AvgScopeCreepPercent: 12.0,
-		AvgThroughput:       8.5,
-		StdDevVelocity:      5.2,
-		MedianVelocity:      24.0,
-		P80Velocity:         22.0,
-		P20Velocity:         28.0,
+		AvgThroughput:        8.5,
+		StdDevVelocity:       5.2,
+		MedianVelocity:       24.0,
+		P80Velocity:          28.0,
+		P20Velocity:          22.0,
 	}
 
 	t.Run("team analysis", func(t *testing.T) {
@@ -473,7 +449,7 @@ func TestFormatter_CycleList(t *testing.T) {
 	}
 
 	t.Run("list with cycles", func(t *testing.T) {
-		result := f.CycleList(cycles, Compact, nil)
+		result := f.RenderCycleList(cycles, VerbosityCompact, OutputText, nil)
 		if !strings.Contains(result, "CYCLES (2)") {
 			t.Error("should contain count header")
 		}
@@ -486,7 +462,7 @@ func TestFormatter_CycleList(t *testing.T) {
 	})
 
 	t.Run("empty list", func(t *testing.T) {
-		result := f.CycleList([]core.Cycle{}, Compact, nil)
+		result := f.RenderCycleList([]core.Cycle{}, VerbosityCompact, OutputText, nil)
 		if result != "No cycles found." {
 			t.Errorf("expected 'No cycles found.', got '%s'", result)
 		}
@@ -502,7 +478,7 @@ func TestFormatter_ProjectList(t *testing.T) {
 	}
 
 	t.Run("list with projects", func(t *testing.T) {
-		result := f.ProjectList(projects, nil)
+		result := f.RenderProjectList(projects, VerbosityCompact, OutputText, nil)
 		if !strings.Contains(result, "PROJECTS (2)") {
 			t.Error("should contain count header")
 		}
@@ -512,7 +488,7 @@ func TestFormatter_ProjectList(t *testing.T) {
 	})
 
 	t.Run("empty list", func(t *testing.T) {
-		result := f.ProjectList([]core.Project{}, nil)
+		result := f.RenderProjectList([]core.Project{}, VerbosityCompact, OutputText, nil)
 		if result != "No projects found." {
 			t.Errorf("expected 'No projects found.', got '%s'", result)
 		}
@@ -528,7 +504,7 @@ func TestFormatter_TeamList(t *testing.T) {
 	}
 
 	t.Run("list with teams", func(t *testing.T) {
-		result := f.TeamList(teams, nil)
+		result := f.RenderTeamList(teams, VerbosityCompact, OutputText)
 		if !strings.Contains(result, "TEAMS (2)") {
 			t.Error("should contain count header")
 		}
@@ -538,7 +514,7 @@ func TestFormatter_TeamList(t *testing.T) {
 	})
 
 	t.Run("empty list", func(t *testing.T) {
-		result := f.TeamList([]core.Team{}, nil)
+		result := f.RenderTeamList([]core.Team{}, VerbosityCompact, OutputText)
 		if result != "No teams found." {
 			t.Errorf("expected 'No teams found.', got '%s'", result)
 		}
@@ -554,7 +530,7 @@ func TestFormatter_UserList(t *testing.T) {
 	}
 
 	t.Run("list with users", func(t *testing.T) {
-		result := f.UserList(users, nil)
+		result := f.RenderUserList(users, VerbosityCompact, OutputText, nil)
 		if !strings.Contains(result, "USERS (2)") {
 			t.Error("should contain count header")
 		}
@@ -564,7 +540,7 @@ func TestFormatter_UserList(t *testing.T) {
 	})
 
 	t.Run("empty list", func(t *testing.T) {
-		result := f.UserList([]core.User{}, nil)
+		result := f.RenderUserList([]core.User{}, VerbosityCompact, OutputText, nil)
 		if result != "No users found." {
 			t.Errorf("expected 'No users found.', got '%s'", result)
 		}
@@ -584,14 +560,14 @@ func TestFormatter_CommentList(t *testing.T) {
 	}
 
 	t.Run("list with comments", func(t *testing.T) {
-		result := f.CommentList(comments, nil)
+		result := f.RenderCommentList(comments, VerbosityCompact, OutputText)
 		if !strings.Contains(result, "COMMENTS (1)") {
 			t.Error("should contain count header")
 		}
 	})
 
 	t.Run("empty list", func(t *testing.T) {
-		result := f.CommentList([]core.Comment{}, nil)
+		result := f.RenderCommentList([]core.Comment{}, VerbosityCompact, OutputText)
 		if result != "No comments found." {
 			t.Errorf("expected 'No comments found.', got '%s'", result)
 		}
@@ -613,19 +589,25 @@ func TestFormatter_Issue_Full_WithAllFields(t *testing.T) {
 		URL:         "https://linear.app/test/issue/CEN-999",
 		CreatedAt:   "2025-01-10T10:00:00Z",
 		UpdatedAt:   "2025-01-15T15:30:00Z",
-		State:       struct{ID string `json:"id"`; Name string `json:"name"`}{Name: "In Progress"},
-		Assignee:    &core.User{Name: "Stefan", Email: "stefan@test.com"},
-		Priority:    &priority,
-		Estimate:    &estimate,
-		DueDate:     &dueDate,
-		Project:     &core.Project{Name: "Main Project"},
-		Cycle:       &core.CycleReference{Number: 67, Name: "Sprint 67"},
-		Labels:      &core.LabelConnection{Nodes: []core.Label{{Name: "urgent"}, {Name: "frontend"}}},
-		Parent:      &core.ParentIssue{Identifier: "CEN-100", Title: "Epic"},
-		Children:    core.ChildrenNodes{Nodes: []core.SubIssue{{Identifier: "CEN-1000", Title: "Subtask", State: struct{ID string `json:"id"`; Name string `json:"name"`}{Name: "Todo"}}}},
+		State: struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		}{Name: "In Progress"},
+		Assignee: &core.User{Name: "Stefan", Email: "stefan@test.com"},
+		Priority: &priority,
+		Estimate: &estimate,
+		DueDate:  &dueDate,
+		Project:  &core.Project{Name: "Main Project"},
+		Cycle:    &core.CycleReference{Number: 67, Name: "Sprint 67"},
+		Labels:   &core.LabelConnection{Nodes: []core.Label{{Name: "urgent"}, {Name: "frontend"}}},
+		Parent:   &core.ParentIssue{Identifier: "CEN-100", Title: "Epic"},
+		Children: core.ChildrenNodes{Nodes: []core.SubIssue{{Identifier: "CEN-1000", Title: "Subtask", State: struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		}{Name: "Todo"}}}},
 	}
 
-	result := f.Issue(issue, Full)
+	result := f.RenderIssue(issue, VerbosityFull, OutputText)
 
 	// Check all major sections are present
 	if !strings.Contains(result, "CEN-999: Complete Feature") {
@@ -677,16 +659,19 @@ func TestFormatter_Issue_Detailed_CommentsHint(t *testing.T) {
 		Identifier: "CEN-456",
 		Title:      "Issue with comments",
 		URL:        "https://linear.app/test/issue/CEN-456",
-		State:      struct{ ID string `json:"id"`; Name string `json:"name"` }{Name: "Todo"},
-		Assignee:   &core.User{Name: "Alice", Email: "alice@test.com"},
-		Priority:   &priority,
-		Estimate:   &estimate,
-		DueDate:    &dueDate,
-		Project:    &core.Project{Name: "Auth Rewrite"},
-		Cycle:      &core.CycleReference{Number: 12, Name: "Sprint 12"},
-		Labels:     &core.LabelConnection{Nodes: []core.Label{{Name: "bug"}, {Name: "auth"}}},
-		CreatedAt:  "2025-01-10T10:00:00Z",
-		UpdatedAt:  "2025-01-15T15:30:00Z",
+		State: struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		}{Name: "Todo"},
+		Assignee:  &core.User{Name: "Alice", Email: "alice@test.com"},
+		Priority:  &priority,
+		Estimate:  &estimate,
+		DueDate:   &dueDate,
+		Project:   &core.Project{Name: "Auth Rewrite"},
+		Cycle:     &core.CycleReference{Number: 12, Name: "Sprint 12"},
+		Labels:    &core.LabelConnection{Nodes: []core.Label{{Name: "bug"}, {Name: "auth"}}},
+		CreatedAt: "2025-01-10T10:00:00Z",
+		UpdatedAt: "2025-01-15T15:30:00Z",
 		Comments: &core.CommentConnection{
 			Nodes: []core.Comment{
 				{
@@ -701,7 +686,7 @@ func TestFormatter_Issue_Detailed_CommentsHint(t *testing.T) {
 
 	// Verify detailed format renders all metadata fields
 	t.Run("detailed format includes metadata", func(t *testing.T) {
-		result := f.Issue(issue, Detailed)
+		result := f.RenderIssue(issue, VerbosityDetailed, OutputText)
 		checks := map[string]string{
 			"header":   "CEN-456: Issue with comments",
 			"status":   "Status: Todo",
@@ -722,7 +707,7 @@ func TestFormatter_Issue_Detailed_CommentsHint(t *testing.T) {
 	})
 
 	t.Run("old formatter detailed includes hint", func(t *testing.T) {
-		result := f.Issue(issue, Detailed)
+		result := f.RenderIssue(issue, VerbosityDetailed, OutputText)
 		if !strings.Contains(result, "COMMENTS (1)") {
 			t.Error("should contain comment count")
 		}
@@ -732,7 +717,7 @@ func TestFormatter_Issue_Detailed_CommentsHint(t *testing.T) {
 	})
 
 	t.Run("old formatter detailed truncates comment body", func(t *testing.T) {
-		result := f.Issue(issue, Detailed)
+		result := f.RenderIssue(issue, VerbosityDetailed, OutputText)
 		if strings.Contains(result, "The fix should be straightforward") {
 			t.Error("detailed format should truncate long comment bodies")
 		}
@@ -745,7 +730,7 @@ func TestFormatter_Issue_Detailed_CommentsHint(t *testing.T) {
 	})
 
 	t.Run("old formatter full does NOT truncate", func(t *testing.T) {
-		result := f.Issue(issue, Full)
+		result := f.RenderIssue(issue, VerbosityFull, OutputText)
 		if !strings.Contains(result, "The fix should be straightforward") {
 			t.Error("full format should show untruncated comment bodies")
 		}
@@ -778,16 +763,6 @@ func TestFormatter_Issue_Detailed_CommentsHint(t *testing.T) {
 		}
 	})
 
-	t.Run("JSON detailed truncates comment body", func(t *testing.T) {
-		result := f.RenderIssue(issue, VerbosityDetailed, OutputJSON)
-		if strings.Contains(result, "The fix should be straightforward") {
-			t.Error("JSON detailed should truncate comment bodies")
-		}
-		if !strings.Contains(result, "...") {
-			t.Error("JSON detailed truncated comment should end with ellipsis")
-		}
-	})
-
 	t.Run("JSON full does NOT truncate comment body", func(t *testing.T) {
 		result := f.RenderIssue(issue, VerbosityFull, OutputJSON)
 		if !strings.Contains(result, "The fix should be straightforward") {
@@ -800,23 +775,23 @@ func TestFormatter_Cycle_Full(t *testing.T) {
 	f := New()
 
 	cycle := &core.Cycle{
-		ID:          "cycle-uuid",
-		Name:        "Sprint 67",
-		Number:      67,
-		Description: "Main sprint for Q1",
-		StartsAt:    "2025-01-15T00:00:00Z",
-		EndsAt:      "2025-01-28T00:00:00Z",
-		CreatedAt:   "2025-01-01T00:00:00Z",
-		UpdatedAt:   "2025-01-14T00:00:00Z",
-		Progress:    0.75,
-		IsActive:    true,
-		Team:        &core.Team{Name: "Engineering", Key: "ENG"},
+		ID:                    "cycle-uuid",
+		Name:                  "Sprint 67",
+		Number:                67,
+		Description:           "Main sprint for Q1",
+		StartsAt:              "2025-01-15T00:00:00Z",
+		EndsAt:                "2025-01-28T00:00:00Z",
+		CreatedAt:             "2025-01-01T00:00:00Z",
+		UpdatedAt:             "2025-01-14T00:00:00Z",
+		Progress:              0.75,
+		IsActive:              true,
+		Team:                  &core.Team{Name: "Engineering", Key: "ENG"},
 		ScopeHistory:          []int{50, 52, 55},
 		CompletedScopeHistory: []int{10, 25, 40},
 		IssueCountHistory:     []int{20, 22, 24},
 	}
 
-	result := f.Cycle(cycle, Full)
+	result := f.RenderCycle(cycle, VerbosityFull, OutputText)
 
 	if !strings.Contains(result, "Cycle 67: Sprint 67") {
 		t.Error("should contain header")
@@ -842,28 +817,28 @@ func TestFormatter_NilInputs(t *testing.T) {
 	f := New()
 
 	t.Run("nil cycle", func(t *testing.T) {
-		result := f.Cycle(nil, Full)
+		result := f.RenderCycle(nil, VerbosityFull, OutputText)
 		if result != "" {
 			t.Error("nil cycle should return empty string")
 		}
 	})
 
 	t.Run("nil team", func(t *testing.T) {
-		result := f.Team(nil)
+		result := f.RenderTeam(nil, VerbosityFull, OutputText)
 		if result != "" {
 			t.Error("nil team should return empty string")
 		}
 	})
 
 	t.Run("nil user", func(t *testing.T) {
-		result := f.User(nil)
+		result := f.RenderUser(nil, VerbosityFull, OutputText)
 		if result != "" {
 			t.Error("nil user should return empty string")
 		}
 	})
 
 	t.Run("nil comment", func(t *testing.T) {
-		result := f.Comment(nil)
+		result := f.RenderComment(nil, VerbosityFull, OutputText)
 		if result != "" {
 			t.Error("nil comment should return empty string")
 		}
@@ -944,38 +919,6 @@ func TestParseOutputType(t *testing.T) {
 	}
 }
 
-func TestVerbosityConversion(t *testing.T) {
-	t.Run("FormatToVerbosity", func(t *testing.T) {
-		if FormatToVerbosity(Minimal) != VerbosityMinimal {
-			t.Error("Minimal should convert to VerbosityMinimal")
-		}
-		if FormatToVerbosity(Compact) != VerbosityCompact {
-			t.Error("Compact should convert to VerbosityCompact")
-		}
-		if FormatToVerbosity(Detailed) != VerbosityDetailed {
-			t.Error("Detailed should convert to VerbosityDetailed")
-		}
-		if FormatToVerbosity(Full) != VerbosityFull {
-			t.Error("Full should convert to VerbosityFull")
-		}
-	})
-
-	t.Run("VerbosityToFormat", func(t *testing.T) {
-		if VerbosityToFormat(VerbosityMinimal) != Minimal {
-			t.Error("VerbosityMinimal should convert to Minimal")
-		}
-		if VerbosityToFormat(VerbosityCompact) != Compact {
-			t.Error("VerbosityCompact should convert to Compact")
-		}
-		if VerbosityToFormat(VerbosityDetailed) != Detailed {
-			t.Error("VerbosityDetailed should convert to Detailed")
-		}
-		if VerbosityToFormat(VerbosityFull) != Full {
-			t.Error("VerbosityFull should convert to Full")
-		}
-	})
-}
-
 func TestRenderer_JSONOutput(t *testing.T) {
 	f := New()
 
@@ -1054,16 +997,22 @@ func TestRenderer_JSONList(t *testing.T) {
 		{
 			Identifier: "CEN-1",
 			Title:      "First issue",
-			State:      struct {ID string `json:"id"`; Name string `json:"name"`}{Name: "Todo"},
-			CreatedAt:  "2025-01-10T10:00:00Z",
-			UpdatedAt:  "2025-01-15T15:30:00Z",
+			State: struct {
+				ID   string `json:"id"`
+				Name string `json:"name"`
+			}{Name: "Todo"},
+			CreatedAt: "2025-01-10T10:00:00Z",
+			UpdatedAt: "2025-01-15T15:30:00Z",
 		},
 		{
 			Identifier: "CEN-2",
 			Title:      "Second issue",
-			State:      struct {ID string `json:"id"`; Name string `json:"name"`}{Name: "Done"},
-			CreatedAt:  "2025-01-11T10:00:00Z",
-			UpdatedAt:  "2025-01-16T15:30:00Z",
+			State: struct {
+				ID   string `json:"id"`
+				Name string `json:"name"`
+			}{Name: "Done"},
+			CreatedAt: "2025-01-11T10:00:00Z",
+			UpdatedAt: "2025-01-16T15:30:00Z",
 		},
 	}
 
@@ -1097,8 +1046,11 @@ func TestRenderer_TextOutput(t *testing.T) {
 	issue := &core.Issue{
 		Identifier: "CEN-123",
 		Title:      "Test issue",
-		State:      struct {ID string `json:"id"`; Name string `json:"name"`}{Name: "Todo"},
-		Priority:   &priority,
+		State: struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		}{Name: "Todo"},
+		Priority: &priority,
 	}
 
 	t.Run("Text minimal", func(t *testing.T) {
@@ -1163,4 +1115,69 @@ func TestRendererFactory(t *testing.T) {
 			t.Error("should default to TextRenderer for invalid type")
 		}
 	})
+}
+
+func TestCycleAnalysis_ConservativePlanIsTheSmallest(t *testing.T) {
+	analysis := &cycles.CycleAnalysis{CycleCount: 5, P20Velocity: 10, MedianVelocity: 20, P80Velocity: 30}
+	text := New().CycleAnalysis(analysis, "T", "", true)
+	for _, want := range []string{"Conservative: 10", "Target: 20", "Optimistic: 30"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %q in:\n%s", want, text)
+		}
+	}
+}
+
+func TestJSONList_SaysThatThereIsMore(t *testing.T) {
+	var notices strings.Builder
+	f := New()
+	f.Notices = &notices
+	page := &Pagination{HasNextPage: true, EndCursor: "cur-1"}
+	out := f.RenderIssueList([]core.Issue{{Identifier: "A-1"}}, VerbosityMinimal, OutputJSON, page)
+	if !strings.Contains(notices.String(), "--after cur-1") || strings.Contains(out, "cur-1") {
+		t.Errorf("notice %q, output %s", notices.String(), out)
+	}
+	notices.Reset()
+	f.RenderIssueList(nil, VerbosityMinimal, OutputJSON, &Pagination{})
+	f.RenderIssueList([]core.Issue{{Identifier: "A-1"}}, VerbosityMinimal, OutputText, page)
+	if notices.String() != "" {
+		t.Errorf("unexpected notice %q", notices.String())
+	}
+}
+
+func TestIssueJSON_CommentsAreCompleteAndNameTheirParent(t *testing.T) {
+	body := "**bold** " + strings.Repeat("ä", 500)
+	done := "2026-02-01T00:00:00Z"
+	issue := &core.Issue{Identifier: "A-1", CompletedAt: &done, Comments: &core.CommentConnection{Nodes: []core.Comment{
+		{ID: "reply", Body: body, Parent: &core.CommentParent{ID: "top"}},
+	}}}
+	for _, verbosity := range []Verbosity{VerbosityDetailed, VerbosityFull} {
+		var got struct {
+			CompletedAt string
+			Comments    []struct {
+				Body   string
+				Parent struct{ ID string }
+			}
+		}
+		if err := json.Unmarshal([]byte(New().RenderIssue(issue, verbosity, OutputJSON)), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Comments[0].Body != body || got.Comments[0].Parent.ID != "top" || got.CompletedAt != done {
+			t.Errorf("%v: %+v", verbosity, got)
+		}
+	}
+}
+
+func TestIssueJSON_EmptyListsAreNotNull(t *testing.T) {
+	loaded := &core.Issue{Identifier: "A-1", Comments: &core.CommentConnection{}, Attachments: &core.AttachmentConnection{}}
+	for _, verbosity := range []Verbosity{VerbosityDetailed, VerbosityFull} {
+		var got map[string]interface{}
+		if err := json.Unmarshal([]byte(New().RenderIssue(loaded, verbosity, OutputJSON)), &got); err != nil {
+			t.Fatal(err)
+		}
+		for _, field := range []string{"labels", "children", "attachments", "comments"} {
+			if got[field] == nil {
+				t.Errorf("%v: %s is null", verbosity, field)
+			}
+		}
+	}
 }

@@ -164,7 +164,7 @@ func (r *JSONRenderer) RenderUser(user *core.User, verbosity Verbosity) string {
 	return r.marshal(dto)
 }
 
-func (r *JSONRenderer) RenderUserList(users []core.User, verbosity Verbosity) string {
+func (r *JSONRenderer) RenderUserList(users []core.User, verbosity Verbosity, page *Pagination) string {
 	if len(users) == 0 {
 		return "[]"
 	}

@@ -132,7 +132,7 @@ func TestCalculateCycleMetrics_EdgeCases(t *testing.T) {
 
 		metrics := CalculateCycleMetrics(cycle, userIssues)
 
-		assert.Equal(t, 0, metrics.InitialScope)
+		assert.Equal(t, 1, metrics.InitialScope)
 		assert.Equal(t, 1, metrics.CompletedIssues)
 	})
 
@@ -218,8 +218,8 @@ func TestGenerateCapacityRecommendation(t *testing.T) {
 		AvgScopeCreepPercent: 12.3,
 		AvgThroughput:        15.0,
 		MedianVelocity:       35.0,
-		P80Velocity:          32.0, // Conservative
-		P20Velocity:          38.0, // Optimistic
+		P80Velocity:          38.0, // Optimistic
+		P20Velocity:          32.0, // Conservative
 	}
 
 	rec := GenerateCapacityRecommendation(analysis, false)
@@ -292,4 +292,15 @@ func TestAverageAndStdDev(t *testing.T) {
 // Helper function
 func ptr(f float64) *float64 {
 	return &f
+}
+
+// Linear counts an issue without an estimate as one point in the history of a
+// cycle, so the numbers of a person must do the same.
+func TestCalculateCycleMetrics_UnestimatedIssueIsOnePoint(t *testing.T) {
+	done, open := core.Issue{}, core.Issue{}
+	done.State.Name, open.State.Name = "Done", "Todo"
+	metrics := CalculateCycleMetrics(&core.Cycle{}, []core.Issue{done, done, open, open})
+	assert.Equal(t, 2, metrics.CompletedScope)
+	assert.Equal(t, 4, metrics.FinalScope)
+	assert.Equal(t, 50.0, metrics.CompletionRate)
 }
