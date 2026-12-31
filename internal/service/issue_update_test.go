@@ -72,6 +72,8 @@ func TestUpdate_ResolvesNames(t *testing.T) {
 	}{
 		{"plain fields", nil, UpdateIssueInput{Title: str("T"), Description: str("D"), Priority: &priority, DueDate: str("2027-01-01"), ParentID: str("CEN-9")},
 			core.UpdateIssueInput{Title: str("T"), Description: str("D"), Priority: &priority, DueDate: str("2027-01-01"), ParentID: str("CEN-9")}},
+		{"none clears", nil, UpdateIssueInput{ProjectID: str("none"), CycleID: str("None"), ParentID: str("none"), DueDate: str("none")},
+			core.UpdateIssueInput{ProjectID: str(""), CycleID: str(""), ParentID: str(""), DueDate: str("")}},
 		{"state", nil, UpdateIssueInput{StateID: str("done")}, core.UpdateIssueInput{StateID: str("done-id")}},
 		{"project in the issue's team", nil, UpdateIssueInput{ProjectID: str("p")}, core.UpdateIssueInput{ProjectID: str("p@CEN-id")}},
 		{"cycle in the issue's team", nil, UpdateIssueInput{CycleID: str("65")}, core.UpdateIssueInput{CycleID: str("65@CEN-id")}},

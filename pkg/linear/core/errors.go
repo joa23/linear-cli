@@ -1,8 +1,10 @@
 package core
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -75,6 +77,19 @@ func (e *NotFoundError) Error() string {
 type GraphQLError struct {
 	Message    string                 // The error message from GraphQL
 	Extensions map[string]interface{} // Additional error context from the API
+}
+
+// newGraphQLError adds Linear's explanation to its message, which alone can be
+// as vague as "Argument Validation Error"
+func newGraphQLError(message string, extensions json.RawMessage) *GraphQLError {
+	err := &GraphQLError{Message: message}
+	if json.Unmarshal(extensions, &err.Extensions) != nil {
+		return err // no details, or not in the form we know
+	}
+	if detail, _ := err.Extensions["userPresentableMessage"].(string); detail != "" && !strings.Contains(message, detail) {
+		err.Message = strings.TrimSuffix(message, ".") + ": " + detail
+	}
+	return err
 }
 
 // Error implements the error interface for GraphQLError

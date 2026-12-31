@@ -194,6 +194,9 @@ func buildIssueFilter(filters *core.IssueSearchFilters) map[string]interface{} {
 	if updated := dateFilter(filters.UpdatedAfter, filters.UpdatedBefore); updated != nil {
 		filter["updatedAt"] = updated
 	}
+	if completed := dateFilter(filters.CompletedAfter, filters.CompletedBefore); completed != nil {
+		filter["completedAt"] = completed
+	}
 	if filters.Blocked {
 		filter["hasBlockedByRelations"] = map[string]interface{}{"eq": true}
 	}

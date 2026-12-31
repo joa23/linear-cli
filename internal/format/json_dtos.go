@@ -23,8 +23,10 @@ type IssueCompactDTO struct {
 	DueDate     *string  `json:"dueDate"`
 	CycleNumber *int     `json:"cycleNumber"`
 	ProjectName *string  `json:"projectName"`
+	Labels      []string `json:"labels"`
 	CreatedAt   string   `json:"createdAt"`
 	UpdatedAt   string   `json:"updatedAt"`
+	CompletedAt *string  `json:"completedAt"`
 }
 
 // issueBaseFields contains the shared fields between IssueDetailedDTO and IssueFullDTO.
@@ -47,6 +49,9 @@ type issueBaseFields struct {
 	Attachments []AttachmentDTO `json:"attachments"`
 	CreatedAt   string          `json:"createdAt"`
 	UpdatedAt   string          `json:"updatedAt"`
+	StartedAt   *string         `json:"startedAt"`
+	CompletedAt *string         `json:"completedAt"`
+	CanceledAt  *string         `json:"canceledAt"`
 	URL         string          `json:"url"`
 }
 
@@ -56,18 +61,19 @@ type IssueFullDTO struct {
 	Comments []CommentDTO `json:"comments"`
 }
 
-// IssueDetailedDTO contains complete issue details with truncated comments (~500 tokens)
+// IssueDetailedDTO contains complete issue details with fewer comment fields (~500 tokens)
 type IssueDetailedDTO struct {
 	issueBaseFields
 	Comments []CommentSummaryDTO `json:"comments"`
 }
 
-// CommentSummaryDTO is a comment with a truncated body for the detailed view
+// CommentSummaryDTO is a comment for the detailed view
 type CommentSummaryDTO struct {
-	ID        string   `json:"id"`
-	Body      string   `json:"body"`
-	User      *UserDTO `json:"user"`
-	CreatedAt string   `json:"createdAt"`
+	ID        string         `json:"id"`
+	Body      string         `json:"body"`
+	User      *UserDTO       `json:"user"`
+	Parent    *CommentRefDTO `json:"parent"`
+	CreatedAt string         `json:"createdAt"`
 }
 
 // --- Cycle DTOs ---
@@ -114,14 +120,15 @@ type CycleFullDTO struct {
 
 // ProjectDTO represents a project in JSON format
 type ProjectDTO struct {
-	ID          string        `json:"id"`
-	Name        string        `json:"name"`
-	Description string        `json:"description"`
-	State       string        `json:"state"`
-	Content     string        `json:"content"`
-	Issues      []IssueRefDTO `json:"issues"`
-	CreatedAt   string        `json:"createdAt"`
-	UpdatedAt   string        `json:"updatedAt"`
+	ID          string              `json:"id"`
+	Name        string              `json:"name"`
+	Description string              `json:"description"`
+	State       string              `json:"state"`
+	Status      *core.ProjectStatus `json:"status,omitempty"`
+	Content     string              `json:"content"`
+	Issues      []IssueRefDTO       `json:"issues"`
+	CreatedAt   string              `json:"createdAt"`
+	UpdatedAt   string              `json:"updatedAt"`
 }
 
 // --- Team DTOs ---
@@ -271,14 +278,21 @@ func IssueToMinimalDTO(issue *core.Issue) IssueMinimalDTO {
 // IssueToCompactDTO converts an issue to compact DTO
 func IssueToCompactDTO(issue *core.Issue) IssueCompactDTO {
 	dto := IssueCompactDTO{
-		Identifier: issue.Identifier,
-		Title:      issue.Title,
-		State:      issue.State.Name,
-		Priority:   issue.Priority,
-		Estimate:   issue.Estimate,
-		DueDate:    issue.DueDate,
-		CreatedAt:  issue.CreatedAt,
-		UpdatedAt:  issue.UpdatedAt,
+		Identifier:  issue.Identifier,
+		Title:       issue.Title,
+		State:       issue.State.Name,
+		Priority:    issue.Priority,
+		Estimate:    issue.Estimate,
+		DueDate:     issue.DueDate,
+		CreatedAt:   issue.CreatedAt,
+		UpdatedAt:   issue.UpdatedAt,
+		CompletedAt: issue.CompletedAt,
+		Labels:      []string{},
+	}
+	if issue.Labels != nil {
+		for _, label := range issue.Labels.Nodes {
+			dto.Labels = append(dto.Labels, label.Name)
+		}
 	}
 
 	if issue.Assignee != nil {
@@ -313,12 +327,15 @@ func populateIssueBase(issue *core.Issue) issueBaseFields {
 			ID:   issue.State.ID,
 			Name: issue.State.Name,
 		},
-		Priority:  issue.Priority,
-		Estimate:  issue.Estimate,
-		DueDate:   issue.DueDate,
-		CreatedAt: issue.CreatedAt,
-		UpdatedAt: issue.UpdatedAt,
-		URL:       issue.URL,
+		Priority:    issue.Priority,
+		Estimate:    issue.Estimate,
+		DueDate:     issue.DueDate,
+		CreatedAt:   issue.CreatedAt,
+		UpdatedAt:   issue.UpdatedAt,
+		StartedAt:   issue.StartedAt,
+		CompletedAt: issue.CompletedAt,
+		CanceledAt:  issue.CanceledAt,
+		URL:         issue.URL,
 	}
 
 	if issue.Assignee != nil {
@@ -413,7 +430,9 @@ func IssueToFullDTO(issue *core.Issue) IssueFullDTO {
 					ID:   comment.User.ID,
 					Name: comment.User.Name,
 				},
+				Parent:    commentParent(comment.Parent),
 				CreatedAt: comment.CreatedAt,
+				UpdatedAt: comment.UpdatedAt,
 			}
 		}
 	}
@@ -430,11 +449,12 @@ func IssueToDetailedDTO(issue *core.Issue) IssueDetailedDTO {
 		for i, comment := range issue.Comments.Nodes {
 			dto.Comments[i] = CommentSummaryDTO{
 				ID:   comment.ID,
-				Body: Truncate(cleanDescription(comment.Body), 200),
+				Body: comment.Body,
 				User: &UserDTO{
 					ID:   comment.User.ID,
 					Name: comment.User.Name,
 				},
+				Parent:    commentParent(comment.Parent),
 				CreatedAt: comment.CreatedAt,
 			}
 		}
@@ -509,6 +529,7 @@ func ProjectToDTO(project *core.Project) ProjectDTO {
 		Name:        project.Name,
 		Description: project.Description,
 		State:       project.State,
+		Status:      project.Status,
 		Content:     project.Content,
 		CreatedAt:   project.CreatedAt,
 		UpdatedAt:   project.UpdatedAt,
@@ -647,11 +668,15 @@ func CommentToDTO(comment *core.Comment) CommentDTO {
 		}
 	}
 
-	if comment.Parent != nil {
-		dto.Parent = &CommentRefDTO{
-			ID: comment.Parent.ID,
-		}
-	}
+	dto.Parent = commentParent(comment.Parent)
 
 	return dto
+}
+
+// commentParent returns the comment that a reply answers, or nil
+func commentParent(parent *core.CommentParent) *CommentRefDTO {
+	if parent == nil {
+		return nil
+	}
+	return &CommentRefDTO{ID: parent.ID}
 }

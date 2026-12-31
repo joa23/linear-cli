@@ -15,7 +15,7 @@ const (
 	// ownFields are the fields of an issue without its parent, project and children
 	ownFields = `
 		id identifier title description
-		priority estimate dueDate createdAt updatedAt url
+		priority estimate dueDate createdAt updatedAt startedAt completedAt canceledAt url
 		state { id name }
 		assignee { id name email }
 		delegate { id name email }
@@ -30,7 +30,10 @@ const (
 	// discussionFields are the attachments and comments of a single issue
 	discussionFields = `
 		attachments(first: 50) { nodes { id url title subtitle createdAt sourceType } }
-		comments(first: 50) { nodes { id body createdAt updatedAt user { id name email } } }
+		comments(first: 50) {
+			nodes { id body createdAt updatedAt user { id name email } parent { id } }
+			pageInfo { hasNextPage endCursor }
+		}
 	`
 
 	// fullParentFields and fullProjectFields add details for the "context" reads

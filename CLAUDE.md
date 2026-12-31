@@ -87,13 +87,14 @@ linear issues get CEN-123 --output json
 **Verbosity Levels** (`--format` flag):
 - `minimal` - Essential fields only (~50 tokens)
 - `compact` - Key metadata (~150 tokens, default)
-- `detailed` - Complete details, truncated comments (~500 tokens). Use `linear issues comments <id>` for full text.
+- `detailed` - Complete details; text output shortens comments, JSON does not (~500 tokens). Use `linear issues comments <id>` for full text.
 - `full` - Complete details, untruncated comments
 
 **Reading Comments:**
 ```bash
 linear issues comments CEN-123          # Full comment bodies
 linear issues comments CEN-123 --last 5 # Last 5 only
+linear issues comments CEN-123 --output json
 ```
 
 **When to use JSON:**
@@ -118,7 +119,7 @@ linear issues get CEN-123 --format minimal --output json
 ```
 
 **All commands with --output support:**
-- `issues list`, `issues get`
+- `issues list`, `issues get`, `issues comments`
 - `cycles list`, `cycles get`, `cycles analyze`
 - `projects list`, `projects get`
 - `teams list`, `teams get`, `teams labels`, `teams states`

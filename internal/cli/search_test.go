@@ -84,12 +84,12 @@ func TestRenderComments(t *testing.T) {
 		{Body: "oldest", CreatedAt: "2026-01-01T00:00:00Z"},
 		{Body: long, CreatedAt: "2026-02-01T00:00:00Z", Parent: &core.CommentParent{ID: "p"}},
 	}
-	all := renderComments("QA-1", comments, 0)
+	all := renderComments("QA-1", newestComments(comments, 0), 3)
 	assert.Contains(t, all, "(3)")
 	assert.Contains(t, all, long, "the text must not be cut")
 	assert.Less(t, strings.Index(all, "oldest"), strings.Index(all, "newest"))
 
-	last := renderComments("QA-1", comments, 2)
+	last := renderComments("QA-1", newestComments(comments, 2), 3)
 	assert.Contains(t, last, "(last 2 of 3)")
 	assert.NotContains(t, last, "oldest")
 	assert.Equal(t, "No comments on QA-1", renderComments("QA-1", nil, 0))

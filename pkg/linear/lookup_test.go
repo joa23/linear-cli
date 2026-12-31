@@ -126,3 +126,18 @@ func TestLookupCache(t *testing.T) {
 	_, found = expired.get("a")
 	assert.False(t, found)
 }
+
+func TestResolveTeam_ByIDKeyAndNameOnEveryPage(t *testing.T) {
+	const id = "3122d282-c31c-4851-b769-fd322c769b6f"
+	client := answer(t, func(_, variables string) string {
+		if strings.Contains(variables, `"after":"p2"`) {
+			return `{"data":{"teams":{"nodes":[{"id":"` + id + `","key":"PLATSEC","name":"Platform Security"}]}}}`
+		}
+		return `{"data":{"teams":{"nodes":[{"id":"other","key":"X","name":"X"}],"pageInfo":{"hasNextPage":true,"endCursor":"p2"}}}}`
+	})
+	for _, name := range []string{id, "platsec", "Platform Security"} {
+		got, err := client.ResolveTeamIdentifier(name)
+		require.NoError(t, err, name)
+		assert.Equal(t, id, got, name)
+	}
+}

@@ -143,16 +143,10 @@ func writeCommentsDetailed(b *strings.Builder, issue *core.Issue) {
 	}
 }
 
-// maxCommentsPerIssue is how many comments come with an issue
-const maxCommentsPerIssue = 50
-
 // writeCommentsFull writes untruncated comments with line-by-line indentation.
 func writeCommentsFull(b *strings.Builder, issue *core.Issue) {
 	if issue.Comments != nil && len(issue.Comments.Nodes) > 0 {
 		b.WriteString(fmtSprintf("\nCOMMENTS (%d)", len(issue.Comments.Nodes)))
-		if len(issue.Comments.Nodes) >= maxCommentsPerIssue {
-			b.WriteString(fmtSprintf(" — there may be more: linear issues comments %s", issue.Identifier))
-		}
 		b.WriteString("\n")
 		b.WriteString(line(40))
 		b.WriteString("\n")

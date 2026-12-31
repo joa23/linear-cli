@@ -3,6 +3,7 @@ package service
 import (
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/joa23/linear-cli/internal/format"
 	"github.com/joa23/linear-cli/pkg/linear/core"
@@ -16,13 +17,13 @@ type UpdateIssueInput struct {
 	StateID        *string
 	AssigneeID     *string // Person who owns the issue; "none" clears it
 	DelegateID     *string // Agent who works on the issue; "none" clears it
-	ProjectID      *string
-	ParentID       *string
+	ProjectID      *string // "none" clears it
+	ParentID       *string // "none" clears it
 	TeamID         *string // Moves the issue to this team
-	CycleID        *string
+	CycleID        *string // "none" clears it
 	Priority       *int
 	Estimate       *float64
-	DueDate        *string
+	DueDate        *string  // "none" clears it
 	LabelIDs       []string // Replace mode: replaces all labels
 	AddLabelIDs    []string // Additive mode: labels to add (names, resolved later)
 	RemoveLabelIDs []string // Subtractive mode: labels to remove (names, resolved later)
@@ -44,13 +45,26 @@ func (s *IssueService) Update(identifier string, input *UpdateIssueInput) (strin
 	updated := issue
 	if hasServiceFieldsToUpdate(change) {
 		if updated, err = s.client.UpdateIssue(issue.ID, change); err != nil {
-			return "", fmt.Errorf("failed to update issue: %w", err)
+			return "", err
 		}
 	}
 	if err := s.addBlockers(issue.Identifier, input.DependsOn, input.BlockedBy); err != nil {
 		return "", err
 	}
 	return s.formatter.RenderIssue(updated, format.VerbosityFull, format.OutputText), nil
+}
+
+// isNoneOrEmpty reports whether a value stands for "no value"
+func isNoneOrEmpty(value string) bool {
+	return value == "" || strings.EqualFold(value, "none")
+}
+
+// noneToEmpty turns "none" into an empty value, which clears the field
+func noneToEmpty(value *string) *string {
+	if value != nil && isNoneOrEmpty(*value) {
+		return new(string)
+	}
+	return value
 }
 
 // resolveUpdate turns the names in the input into a change for the Linear API.
@@ -62,8 +76,8 @@ func (s *IssueService) resolveUpdate(issue *core.Issue, input *UpdateIssueInput)
 		Description: input.Description,
 		Priority:    input.Priority,
 		Estimate:    input.Estimate,
-		DueDate:     input.DueDate,
-		ParentID:    input.ParentID,
+		DueDate:     noneToEmpty(input.DueDate),
+		ParentID:    noneToEmpty(input.ParentID),
 	}
 
 	ownership, err := resolveOwnership(s.client, input.AssigneeID, input.DelegateID, issue.Assignee != nil)
@@ -79,12 +93,18 @@ func (s *IssueService) resolveUpdate(issue *core.Issue, input *UpdateIssueInput)
 		}
 		change.TeamID = &teamID
 	}
-	if input.StateID != nil || input.ProjectID != nil {
+	if input.ProjectID != nil && isNoneOrEmpty(*input.ProjectID) {
+		change.ProjectID = new(string)
+	}
+	if input.CycleID != nil && isNoneOrEmpty(*input.CycleID) {
+		change.CycleID = new(string)
+	}
+	if input.StateID != nil || input.ProjectID != nil && change.ProjectID == nil {
 		if err := s.resolveCurrentTeamFields(issue, input, &change); err != nil {
 			return change, err
 		}
 	}
-	if input.CycleID != nil || input.changesLabels() {
+	if input.CycleID != nil && change.CycleID == nil || input.changesLabels() {
 		if err := s.resolveNewTeamFields(issue, input, &change); err != nil {
 			return change, err
 		}
@@ -105,7 +125,7 @@ func (s *IssueService) resolveCurrentTeamFields(issue *core.Issue, input *Update
 		}
 		change.StateID = &stateID
 	}
-	if input.ProjectID != nil {
+	if input.ProjectID != nil && change.ProjectID == nil {
 		projectID, err := s.client.ResolveProjectIdentifier(*input.ProjectID, teamID)
 		if err != nil {
 			return fmt.Errorf("failed to resolve project '%s': %w", *input.ProjectID, err)
@@ -126,7 +146,7 @@ func (s *IssueService) resolveNewTeamFields(issue *core.Issue, input *UpdateIssu
 		return err
 	}
 
-	if input.CycleID != nil {
+	if input.CycleID != nil && change.CycleID == nil {
 		cycleID, err := s.client.ResolveCycleIdentifier(*input.CycleID, teamID)
 		if err != nil {
 			return fmt.Errorf("failed to resolve cycle '%s': %w", *input.CycleID, err)

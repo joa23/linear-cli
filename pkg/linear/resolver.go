@@ -216,8 +216,9 @@ func (r *Resolver) ResolveTeam(keyOrName string) (string, error) {
 		return "", fmt.Errorf("failed to fetch teams for resolution: %w", err)
 	}
 
-	// A key wins over a name
+	// An ID wins over a key, and a key over a name
 	for _, matches := range []func(core.Team) bool{
+		func(team core.Team) bool { return strings.EqualFold(team.ID, keyOrName) },
 		func(team core.Team) bool { return strings.EqualFold(team.Key, keyOrName) },
 		func(team core.Team) bool { return strings.EqualFold(team.Name, keyOrName) },
 	} {

@@ -35,10 +35,12 @@ type SearchFilters struct {
 	SearchTerm      string
 	OrderBy         string
 	// Date filters (RFC3339 timestamps). Set via CLI --created-since/--created-after/--created-before.
-	CreatedAfter  string
-	CreatedBefore string
-	Limit         int
-	After         string
+	CreatedAfter    string
+	CreatedBefore   string
+	CompletedAfter  string
+	CompletedBefore string
+	Limit           int
+	After           string
 }
 
 // Get retrieves a single issue
@@ -48,6 +50,14 @@ func (s *IssueService) Get(identifier string, verbosity format.Verbosity, output
 		return "", fmt.Errorf("failed to get issue %s: %w", identifier, err)
 	}
 
+	showsComments := verbosity == format.VerbosityDetailed || verbosity == format.VerbosityFull
+	if comments := issue.Comments; showsComments && comments != nil && comments.PageInfo != nil && comments.PageInfo.HasNextPage {
+		all, err := s.client.CommentClient().GetIssueComments(issue.ID)
+		if err != nil {
+			return "", fmt.Errorf("failed to get comments of %s: %w", identifier, err)
+		}
+		issue.Comments = &core.CommentConnection{Nodes: all}
+	}
 	return s.formatter.RenderIssue(issue, verbosity, outputType), nil
 }
 
@@ -105,8 +115,12 @@ func (s *IssueService) Create(input *CreateIssueInput, outputType format.OutputT
 		TeamID:      teamID,
 		Priority:    input.Priority,
 		Estimate:    input.Estimate,
-		DueDate:     input.DueDate,
-		ParentID:    input.ParentID,
+	}
+	if !isNoneOrEmpty(input.DueDate) {
+		createInput.DueDate = input.DueDate
+	}
+	if !isNoneOrEmpty(input.ParentID) {
+		createInput.ParentID = input.ParentID
 	}
 
 	if input.StateID != "" {
@@ -124,7 +138,7 @@ func (s *IssueService) Create(input *CreateIssueInput, outputType format.OutputT
 	createInput.AssigneeID = valueOrEmpty(ownership.assigneeID)
 	createInput.DelegateID = valueOrEmpty(ownership.delegateID)
 
-	if input.ProjectID != "" {
+	if !isNoneOrEmpty(input.ProjectID) {
 		projectID, err := s.client.ResolveProjectIdentifier(input.ProjectID, teamID)
 		if err != nil {
 			return "", fmt.Errorf("failed to resolve project '%s': %w", input.ProjectID, err)
@@ -132,7 +146,7 @@ func (s *IssueService) Create(input *CreateIssueInput, outputType format.OutputT
 		createInput.ProjectID = projectID
 	}
 
-	if input.CycleID != "" {
+	if !isNoneOrEmpty(input.CycleID) {
 		cycleID, err := s.client.ResolveCycleIdentifier(input.CycleID, teamID)
 		if err != nil {
 			return "", fmt.Errorf("failed to resolve cycle '%s': %w", input.CycleID, err)
@@ -147,7 +161,7 @@ func (s *IssueService) Create(input *CreateIssueInput, outputType format.OutputT
 	// Single atomic API call — if this fails, no orphaned issue is created.
 	issue, err := s.client.CreateIssue(&createInput)
 	if err != nil {
-		return "", fmt.Errorf("failed to create issue: %w", err)
+		return "", err
 	}
 
 	if err := s.addBlockers(issue.Identifier, input.DependsOn, input.BlockedBy); err != nil {

@@ -128,7 +128,7 @@ func (s *IssueService) SetOwnership(identifier string, assignee, delegate *strin
 		DelegateID: change.delegateID,
 	})
 	if err != nil {
-		return "", fmt.Errorf("failed to update issue: %w", err)
+		return "", err
 	}
 	return s.formatter.RenderIssue(updated, format.VerbosityCompact, outputType), nil
 }

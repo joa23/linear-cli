@@ -1,6 +1,7 @@
 package format
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -762,15 +763,6 @@ func TestFormatter_Issue_Detailed_CommentsHint(t *testing.T) {
 		}
 	})
 
-	t.Run("JSON detailed truncates comment body", func(t *testing.T) {
-		result := f.RenderIssue(issue, VerbosityDetailed, OutputJSON)
-		if strings.Contains(result, "The fix should be straightforward") {
-			t.Error("JSON detailed should truncate comment bodies")
-		}
-		if !strings.Contains(result, "...") {
-			t.Error("JSON detailed truncated comment should end with ellipsis")
-		}
-	})
 
 	t.Run("JSON full does NOT truncate comment body", func(t *testing.T) {
 		result := f.RenderIssue(issue, VerbosityFull, OutputJSON)
@@ -1150,5 +1142,28 @@ func TestJSONList_SaysThatThereIsMore(t *testing.T) {
 	f.RenderIssueList([]core.Issue{{Identifier: "A-1"}}, VerbosityMinimal, OutputText, page)
 	if notices.String() != "" {
 		t.Errorf("unexpected notice %q", notices.String())
+	}
+}
+
+func TestIssueJSON_CommentsAreCompleteAndNameTheirParent(t *testing.T) {
+	body := "**bold** " + strings.Repeat("ä", 500)
+	done := "2026-02-01T00:00:00Z"
+	issue := &core.Issue{Identifier: "A-1", CompletedAt: &done, Comments: &core.CommentConnection{Nodes: []core.Comment{
+		{ID: "reply", Body: body, Parent: &core.CommentParent{ID: "top"}},
+	}}}
+	for _, verbosity := range []Verbosity{VerbosityDetailed, VerbosityFull} {
+		var got struct {
+			CompletedAt string
+			Comments    []struct {
+				Body   string
+				Parent struct{ ID string }
+			}
+		}
+		if err := json.Unmarshal([]byte(New().RenderIssue(issue, verbosity, OutputJSON)), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Comments[0].Body != body || got.Comments[0].Parent.ID != "top" || got.CompletedAt != done {
+			t.Errorf("%v: %+v", verbosity, got)
+		}
 	}
 }

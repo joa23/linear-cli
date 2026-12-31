@@ -544,6 +544,7 @@ linear issues list --state "Backlog,Todo,In Progress" --team ENG
 linear issues list --created-since 7d              # created in the last 7 days (also 24h, 2w)
 linear issues list --created-after 2026-01-01      # ISO-8601 lower bound
 linear issues list --created-before 2026-03-31     # ISO-8601 upper bound
+linear issues list --completed-after 2026-03-01    # Closed since then (also --completed-before)
 
 # More results: a list that has more shows the value for --after
 linear issues list                           # First 10 issues (default)
@@ -688,7 +689,8 @@ ENG-100 User Authentication Epic
 ```bash
 linear issues comment ENG-123 --body "Fixed!"
 linear issues comment ENG-123 --body "Screenshot attached:" --attach /tmp/fix.png
-linear issues comments ENG-123               # List comments
+linear issues comments ENG-123               # List comments (--output json for scripts)
+linear issues update ENG-123 --parent none   # Clear a field: also --cycle, --project, --due
 linear issues reply ENG-123 <id> --body "Thanks!"
 linear issues react ENG-123 👍               # Add reaction
 ```
@@ -700,7 +702,10 @@ linear projects list
 linear projects list --mine                  # Your projects only
 linear projects get PROJECT-ID
 linear projects create "Q1 Release" --team ENG
-linear projects update PROJECT-ID --state completed
+linear projects update PROJECT-ID --state "In Progress"          # Status name
+linear projects list --status "In Progress,Paused"
+cat spec.md | linear projects update PROJECT-ID --content -      # The document (no limit)
+linear projects update PROJECT-ID --description "One line"       # Below the title, max 255
 ```
 
 ### Documents

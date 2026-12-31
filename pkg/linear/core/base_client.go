@@ -250,6 +250,11 @@ func (bc *BaseClient) ExecuteRequest(query string, variables map[string]interfac
 	// Why: Even though makeRequestWithRetry handles retries, it still
 	// returns error responses that we need to handle appropriately.
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		// Linear refuses a malformed value with status 400 and the usual errors
+		var refused graphQLReply
+		if resp.StatusCode == http.StatusBadRequest && json.Unmarshal(respBody, &refused) == nil && len(refused.Errors) > 0 {
+			return newGraphQLError(refused.Errors[0].Message, refused.Errors[0].Extensions)
+		}
 		return &HTTPError{
 			StatusCode: resp.StatusCode,
 			Body:       string(respBody),
@@ -259,12 +264,7 @@ func (bc *BaseClient) ExecuteRequest(query string, variables map[string]interfac
 	// Decode the GraphQL response
 	// Why: GraphQL responses have a standard structure with "data" and
 	// "errors" fields. We need to decode this to extract the actual result.
-	var graphQLResp struct {
-		Data   json.RawMessage `json:"data"`
-		Errors []struct {
-			Message string `json:"message"`
-		} `json:"errors"`
-	}
+	var graphQLResp graphQLReply
 
 	if err := json.Unmarshal(respBody, &graphQLResp); err != nil {
 		return fmt.Errorf("failed to decode response: %w", err)
@@ -274,18 +274,7 @@ func (bc *BaseClient) ExecuteRequest(query string, variables map[string]interfac
 	// Why: GraphQL can return a 200 OK status but still contain errors
 	// in the response. We need to check for these and surface them.
 	if len(graphQLResp.Errors) > 0 {
-		// Enhanced error with query context for better debugging
-		errMsg := graphQLResp.Errors[0].Message
-
-		// Add query context for debugging
-		queryPreview := query
-		if len(queryPreview) > 100 {
-			queryPreview = queryPreview[:100] + "..."
-		}
-
-		return &GraphQLError{
-			Message: fmt.Sprintf("%s (query: %s)", errMsg, queryPreview),
-		}
+		return newGraphQLError(graphQLResp.Errors[0].Message, graphQLResp.Errors[0].Extensions)
 	}
 
 	// Decode the data portion into the result
@@ -307,4 +296,13 @@ func NewTestBaseClient(apiToken string, baseURL string, httpClient *http.Client)
 		HTTPClient:    httpClient,
 		baseURL:       baseURL,
 	}
+}
+
+// graphQLReply is the form of every reply from Linear
+type graphQLReply struct {
+	Data   json.RawMessage `json:"data"`
+	Errors []struct {
+		Message    string          `json:"message"`
+		Extensions json.RawMessage `json:"extensions"`
+	} `json:"errors"`
 }

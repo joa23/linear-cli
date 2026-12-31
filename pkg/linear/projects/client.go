@@ -21,7 +21,7 @@ func NewClient(base *core.BaseClient) *Client {
 	return &Client{base: base}
 }
 
-const projectFields = ` id name description content state createdAt updatedAt `
+const projectFields = ` id name description content state status { id name type } createdAt updatedAt `
 
 // finishProject moves metadata out of the content. Older projects have it in
 // the description.
@@ -35,11 +35,12 @@ func finishProject(project *core.Project) {
 
 // Query says which projects to find; empty fields match all
 type Query struct {
-	Name   string // Part of the name, ignoring upper and lower case
-	TeamID string
-	UserID string // Owner of at least one issue in the project
-	Limit  int
-	After  string // EndCursor of the page before
+	Name      string // Part of the name, ignoring upper and lower case
+	TeamID    string
+	UserID    string   // Owner of at least one issue in the project
+	StatusIDs []string // Any of these statuses
+	Limit     int
+	After     string // EndCursor of the page before
 }
 
 // Page is a part of a list of projects
@@ -59,6 +60,9 @@ func (q Query) filter() map[string]interface{} {
 	}
 	if q.UserID != "" {
 		filter["issues"] = map[string]interface{}{"some": map[string]interface{}{"assignee": hasID(q.UserID)}}
+	}
+	if len(q.StatusIDs) > 0 {
+		filter["status"] = map[string]interface{}{"id": map[string]interface{}{"in": q.StatusIDs}}
 	}
 	return filter
 }
@@ -114,75 +118,77 @@ func (pc *Client) findProjects(q Query) ([]core.Project, error) {
 	return page.Projects, nil
 }
 
-// CreateProject creates a new project in Linear
-// Why: Projects are containers for organizing related issues. This method
-// enables project creation with proper team assignment.
+// ListStatuses lists the project statuses of the workspace
+func (pc *Client) ListStatuses() ([]core.ProjectStatus, error) {
+	const query = `query ListProjectStatuses { projectStatuses(first: 250) { nodes { id name type } } }`
+	var response struct {
+		ProjectStatuses struct {
+			Nodes []core.ProjectStatus `json:"nodes"`
+		} `json:"projectStatuses"`
+	}
+	if err := pc.base.ExecuteRequest(query, nil, &response); err != nil {
+		return nil, fmt.Errorf("failed to list project statuses: %w", err)
+	}
+	return response.ProjectStatuses.Nodes, nil
+}
+
+// CreateProject creates a project with a name and a short description
 func (pc *Client) CreateProject(name, description, teamID string) (*core.Project, error) {
-	// Validate required inputs
-	// Why: Name and teamID are mandatory for project creation. Early
-	// validation provides clearer error messages than API errors.
-	if name == "" {
+	return pc.Create(NewProject{Name: name, Description: description, TeamID: teamID})
+}
+
+// NewProject has the fields of a new project. Name and TeamID are required.
+type NewProject struct {
+	Name        string
+	TeamID      string
+	Description string // Short text below the title, at most 255 characters
+	Content     string // The project's document, without a limit
+	StatusID    string
+	LeadID      string
+	StartDate   string // YYYY-MM-DD
+	TargetDate  string // YYYY-MM-DD
+}
+
+// Create creates a project with all its fields in one request, so a failure
+// never leaves a half-filled project behind
+func (pc *Client) Create(project NewProject) (*core.Project, error) {
+	if project.Name == "" {
 		return nil, &core.ValidationError{Field: "name", Message: "name cannot be empty"}
 	}
-	if teamID == "" {
+	if project.TeamID == "" {
 		return nil, &core.ValidationError{Field: "teamID", Message: "teamID cannot be empty"}
+	}
+	input := map[string]interface{}{"name": project.Name, "teamIds": []string{project.TeamID}}
+	for field, value := range map[string]string{
+		"description": project.Description,
+		"content":     project.Content,
+		"statusId":    project.StatusID,
+		"leadId":      project.LeadID,
+		"startDate":   project.StartDate,
+		"targetDate":  project.TargetDate,
+	} {
+		if value != "" {
+			input[field] = value
+		}
 	}
 
 	const mutation = `
 		mutation CreateProject($input: ProjectCreateInput!) {
-			projectCreate(input: $input) {
-				success
-				project {
-					id
-					name
-					description
-					state
-					createdAt
-					updatedAt
-					issues {
-						nodes {
-							id
-							identifier
-							title
-						}
-					}
-				}
-			}
+			projectCreate(input: $input) { success project {` + projectFields + `} }
 		}
 	`
-
-	// Build the input object
-	// Why: Linear's API expects specific fields. We conditionally include
-	// description only if provided to avoid sending empty strings.
-	// Note: Linear API requires teamIds (plural, array) not teamId (singular).
-	input := map[string]interface{}{
-		"name":    name,
-		"teamIds": []string{teamID},
-	}
-	if description != "" {
-		input["description"] = description
-	}
-
-	variables := map[string]interface{}{
-		"input": input,
-	}
-
 	var response struct {
 		ProjectCreate struct {
 			Success bool         `json:"success"`
 			Project core.Project `json:"project"`
 		} `json:"projectCreate"`
 	}
-
-	err := pc.base.ExecuteRequest(mutation, variables, &response)
-	if err != nil {
+	if err := pc.base.ExecuteRequest(mutation, map[string]interface{}{"input": input}, &response); err != nil {
 		return nil, fmt.Errorf("failed to create project: %w", err)
 	}
-
 	if !response.ProjectCreate.Success {
 		return nil, fmt.Errorf("project creation was not successful")
 	}
-
 	finishProject(&response.ProjectCreate.Project)
 	return &response.ProjectCreate.Project, nil
 }
@@ -200,14 +206,7 @@ func (pc *Client) GetProject(projectID string) (*core.Project, error) {
 
 	const query = `
 		query GetProject($id: String!) {
-			project(id: $id) {
-				id
-				name
-				description
-				content
-				state
-				createdAt
-				updatedAt
+			project(id: $id) {` + projectFields + `
 				issues {
 					nodes {
 						id
@@ -305,7 +304,8 @@ type UpdateProjectInput struct {
 	Name        *string `json:"name,omitempty"`
 	Description *string `json:"description,omitempty"`
 	Content     *string `json:"content,omitempty"`
-	State       *string `json:"state,omitempty"`
+	State       *string `json:"state,omitempty"` // Status type; Linear chooses the status. StatusID is exact.
+	StatusID    *string `json:"statusId,omitempty"`
 	LeadID      *string `json:"leadId,omitempty"`
 	StartDate   *string `json:"startDate,omitempty"`
 	TargetDate  *string `json:"targetDate,omitempty"`
@@ -319,6 +319,7 @@ func (pc *Client) UpdateProject(projectID string, input UpdateProjectInput) (*co
 		"description": input.Description,
 		"content":     input.Content,
 		"state":       input.State,
+		"statusId":    input.StatusID,
 		"leadId":      input.LeadID,
 		"startDate":   input.StartDate,
 		"targetDate":  input.TargetDate,

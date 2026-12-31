@@ -27,13 +27,15 @@ type labelResolver interface {
 // resolveIssueFilters converts user input into filters for the Linear API
 func resolveIssueFilters(r filterResolver, in *SearchFilters) (*core.IssueSearchFilters, error) {
 	out := &core.IssueSearchFilters{
-		Limit:         in.Limit,
-		After:         in.After,
-		Priority:      in.Priority,
-		SearchTerm:    in.SearchTerm,
-		OrderBy:       in.OrderBy,
-		CreatedAfter:  in.CreatedAfter,
-		CreatedBefore: in.CreatedBefore,
+		Limit:           in.Limit,
+		After:           in.After,
+		Priority:        in.Priority,
+		SearchTerm:      in.SearchTerm,
+		OrderBy:         in.OrderBy,
+		CreatedAfter:    in.CreatedAfter,
+		CreatedBefore:   in.CreatedBefore,
+		CompletedAfter:  in.CompletedAfter,
+		CompletedBefore: in.CompletedBefore,
 	}
 	if out.Limit <= 0 {
 		out.Limit = defaultSearchLimit

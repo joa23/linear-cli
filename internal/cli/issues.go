@@ -233,7 +233,7 @@ TIP: Run 'linear init' first to set default team.`,
 
 			output, err := deps.Issues.Create(input, outType)
 			if err != nil {
-				return fmt.Errorf("failed to create issue: %w", err)
+				return err
 			}
 			fmt.Println(output)
 			return nil
@@ -300,7 +300,7 @@ LABEL MODES:
 
 			output, err := deps.Issues.Update(args[0], input)
 			if err != nil {
-				return fmt.Errorf("failed to update issue: %w", err)
+				return err
 			}
 			fmt.Println(output)
 			return nil
@@ -379,7 +379,10 @@ func newIssuesCommentCmd() *cobra.Command {
 }
 
 func newIssuesCommentsCmd() *cobra.Command {
-	var last int
+	var (
+		last int
+		out  outputFlags
+	)
 
 	cmd := &cobra.Command{
 		Use:   "comments <issue-id>",
@@ -389,44 +392,56 @@ func newIssuesCommentsCmd() *cobra.Command {
   linear issues comments CEN-123
 
   # Only the last 5
-  linear issues comments CEN-123 --last 5`,
+  linear issues comments CEN-123 --last 5
+
+  # As JSON, with the parent of each reply
+  linear issues comments CEN-123 --output json`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			deps, err := getDeps(cmd)
-			if err != nil {
-				return err
-			}
-			issue, err := deps.Client.Issues.GetIssue(args[0]) // comments need the ID
-			if err != nil {
-				return fmt.Errorf("failed to get issue: %w", err)
-			}
-			comments, err := deps.Client.Comments.GetIssueComments(issue.ID)
-			if err != nil {
-				return fmt.Errorf("failed to get comments: %w", err)
-			}
-			fmt.Println(renderComments(issue.Identifier, comments, last))
-			return nil
+			return out.show(cmd, func(deps *Dependencies, _ format.Verbosity, output format.OutputType) (string, error) {
+				issue, err := deps.Client.Issues.GetIssue(args[0]) // comments need the ID
+				if err != nil {
+					return "", fmt.Errorf("failed to get issue: %w", err)
+				}
+				comments, err := deps.Client.Comments.GetIssueComments(issue.ID)
+				if err != nil {
+					return "", fmt.Errorf("failed to get comments: %w", err)
+				}
+				total := len(comments)
+				comments = newestComments(comments, last)
+				if output.IsJSON() {
+					return format.New().RenderCommentList(comments, format.VerbosityFull, output), nil
+				}
+				return renderComments(issue.Identifier, comments, total), nil
+			})
 		},
 	}
 
 	cmd.Flags().IntVar(&last, "last", 0, "Show only this many of the newest comments")
+	out.registerOutput(cmd)
 
 	return cmd
 }
 
-// renderComments writes comments from old to new. If last is above zero, only
-// that many of the newest ones are written.
-func renderComments(issue string, comments []core.Comment, last int) string {
-	if len(comments) == 0 {
-		return fmt.Sprintf("No comments on %s", issue)
-	}
+// newestComments sorts comments from old to new. If last is above zero, it keeps
+// only that many of the newest ones.
+func newestComments(comments []core.Comment, last int) []core.Comment {
 	comments = append([]core.Comment(nil), comments...)
 	sort.SliceStable(comments, func(i, j int) bool { return comments[i].CreatedAt < comments[j].CreatedAt })
-
-	count := fmt.Sprint(len(comments))
 	if last > 0 && last < len(comments) {
-		count = fmt.Sprintf("last %d of %d", last, len(comments))
 		comments = comments[len(comments)-last:]
+	}
+	return comments
+}
+
+// renderComments writes the given comments, out of total on the issue
+func renderComments(issue string, comments []core.Comment, total int) string {
+	if total == 0 {
+		return fmt.Sprintf("No comments on %s", issue)
+	}
+	count := fmt.Sprint(total)
+	if len(comments) < total {
+		count = fmt.Sprintf("last %d of %d", len(comments), total)
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "COMMENTS ON %s (%s)\n%s\n", issue, count, strings.Repeat("─", 40))

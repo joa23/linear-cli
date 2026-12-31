@@ -85,6 +85,7 @@ func TestSearchIssues_AllFilters(t *testing.T) {
 			object{"and": []interface{}{object{"labels": some}, object{"labels": every}}}},
 		{"dates", core.IssueSearchFilters{CreatedAfter: "1", CreatedBefore: "2", UpdatedAfter: "3", UpdatedBefore: "4"},
 			object{"createdAt": object{"gte": "1", "lte": "2"}, "updatedAt": object{"gte": "3", "lte": "4"}}},
+		{"completed", core.IssueSearchFilters{CompletedAfter: "1", CompletedBefore: "2"}, object{"completedAt": object{"gte": "1", "lte": "2"}}},
 		{"one date", core.IssueSearchFilters{UpdatedBefore: "4"}, object{"updatedAt": object{"lte": "4"}}},
 	}
 	for _, tt := range tests {

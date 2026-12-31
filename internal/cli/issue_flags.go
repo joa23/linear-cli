@@ -18,6 +18,7 @@ type issueFilterFlags struct {
 	labels, excludeLabels                     string
 	sortBy                                    string
 	createdSince, createdAfter, createdBefore string
+	completedAfter, completedBefore           string
 	page                                      pageFlags
 }
 
@@ -35,6 +36,8 @@ func (f *issueFilterFlags) register(cmd *cobra.Command) {
 	flags.StringVar(&f.createdSince, "created-since", "", "Filter to issues created in the last duration (e.g. 24h, 7d, 2w)")
 	flags.StringVar(&f.createdAfter, "created-after", "", "Filter to issues created at/after ISO-8601 timestamp")
 	flags.StringVar(&f.createdBefore, "created-before", "", "Filter to issues created at/before ISO-8601 timestamp")
+	flags.StringVar(&f.completedAfter, "completed-after", "", "Filter to issues completed at/after ISO-8601 timestamp")
+	flags.StringVar(&f.completedBefore, "completed-before", "", "Filter to issues completed at/before ISO-8601 timestamp")
 	f.page.register(cmd, 10)
 }
 
@@ -64,6 +67,8 @@ func (f *issueFilterFlags) filters() (*service.SearchFilters, error) {
 		ExcludeLabelIDs: parseCommaSeparated(f.excludeLabels),
 		CreatedAfter:    firstNonEmpty(f.createdAfter, createdSince),
 		CreatedBefore:   f.createdBefore,
+		CompletedAfter:  f.completedAfter,
+		CompletedBefore: f.completedBefore,
 		Limit:           limit,
 		After:           f.page.after,
 	}
@@ -94,12 +99,12 @@ func (f *issueFieldFlags) register(cmd *cobra.Command) {
 	flags.StringVarP(&f.description, "description", "d", "", "Issue description (use - for stdin)")
 	flags.StringVarP(&f.state, "state", "s", "", "Workflow state name (e.g., 'In Progress', 'Backlog')")
 	flags.StringVarP(&f.priority, "priority", "p", "", "Priority: 0-4 or none/urgent/high/normal/low")
-	flags.StringVarP(&f.cycle, "cycle", "c", "", "Cycle number or name (e.g., 'current', 'next')")
-	flags.StringVarP(&f.project, "project", "P", "", ProjectFlagDescription)
+	flags.StringVarP(&f.cycle, "cycle", "c", "", "Cycle number or name (e.g., 'current', 'next'), or 'none'")
+	flags.StringVarP(&f.project, "project", "P", "", ProjectFlagDescription+", or 'none'")
 	flags.StringVarP(&f.assignee, "assignee", "a", "", AssigneeFlagDescription)
 	flags.StringVar(&f.delegate, "delegate", "", DelegateFlagDescription)
-	flags.StringVar(&f.dueDate, "due", "", "Due date YYYY-MM-DD")
-	flags.StringVar(&f.parent, "parent", "", "Parent issue ID (for sub-issues)")
+	flags.StringVar(&f.dueDate, "due", "", "Due date YYYY-MM-DD, or 'none'")
+	flags.StringVar(&f.parent, "parent", "", "Parent issue ID (for sub-issues), or 'none'")
 	flags.StringVar(&f.dependsOn, "depends-on", "", "Comma-separated issue IDs this depends on")
 	flags.StringVar(&f.blockedBy, "blocked-by", "", "Comma-separated issue IDs blocking this")
 	flags.StringArrayVar(&f.attachFiles, "attach", nil, "Embed file as inline image in body (repeatable); for sidebar cards use: attachments create")
